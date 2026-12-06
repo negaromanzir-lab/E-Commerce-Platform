@@ -1,11 +1,5 @@
-import Image from "next/image";
-import Navbar from "@/components/Navbar";
-import { dashboardStyles } from "@/app/styles/dummyStyles";
+import DashboardPage from "@/components/DashboardPage";
 
-export default function DashboardPage() {
-  return (
-    <main className={dashboardStyles.pageContainer}>
-      {/* Dashboard content rendered by the app */}
-    </main>
-  );
+export default function HomePage() {
+  return <DashboardPage />;
 }
