@@ -1,6 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  CheckCircle,
+  CircleArrowOutUpRight,
+  Clock,
+  CreditCard,
+  Eye,
+  IndianRupee,
+  MapPin,
+  Package as PackageIcon,
+  Phone,
+  ShoppingBag,
+  Trash2,
+  TruckElectric,
+  User,
+  Wallet,
+  X,
+  XCircle,
+} from "lucide-react";
 import Navbar from "@/components/Navbar";
 import AdminPageBackground from "@/components/AdminPageBackground";
 import {
@@ -44,8 +63,11 @@ export default function DashboardPage() {
       setOrdersLocal(result.orders.map(toDisplayOrder));
       setOrdersError("");
     } catch (error) {
-      console.error(error);
-      setOrdersError("Orders could not load. Check the connection and try again.");
+      console.warn("Failed to load orders:", error?.message || error);
+      setOrdersError(
+        error?.message ||
+          "Orders could not load. Check the connection and try again.",
+      );
     } finally {
       setOrdersLoading(false);
     }
@@ -60,10 +82,10 @@ export default function DashboardPage() {
     };
   }, []);
 
-  const [displayedOrders] = useState(() => {
+  const displayedOrders = useMemo(() => {
     const filtered = ordersLocal.filter((order) => {
-      const matchesStatus = selectedStatus === "All"
-        || order.orderStatus === selectedStatus;
+      const matchesStatus =
+        selectedStatus === "All" || order.orderStatus === selectedStatus;
       const matchesSearch =
         normalizedSearch === "" ||
         String(order.displayId).toLowerCase().includes(normalizedSearch) ||
@@ -77,6 +99,47 @@ export default function DashboardPage() {
       return db - da;
     });
   }, [ordersLocal, normalizedSearch, selectedStatus]);
+
+  const smallStats = useMemo(() => {
+    const totalRevenue = ordersLocal.reduce(
+      (sum, order) => sum + getOrderTotal(order, false),
+      0,
+    );
+    const activeOrders = ordersLocal.filter(
+      (order) =>
+        order.orderStatus !== "Delivered" && order.orderStatus !== "Cancelled",
+    ).length;
+    const deliveredOrders = ordersLocal.filter(
+      (order) => order.orderStatus === "Delivered",
+    ).length;
+
+    return [
+      {
+        id: "total-orders",
+        title: "Total Orders",
+        value: ordersLocal.length,
+        icon: ShoppingBag,
+      },
+      {
+        id: "total-revenue",
+        title: "Total Revenue",
+        value: `Rs ${formatPrice(totalRevenue)}`,
+        icon: IndianRupee,
+      },
+      {
+        id: "active-orders",
+        title: "Active Orders",
+        value: activeOrders,
+        icon: Clock,
+      },
+      {
+        id: "delivered-orders",
+        title: "Delivered",
+        value: deliveredOrders,
+        icon: CheckCircle,
+      },
+    ];
+  }, [ordersLocal]);
 
   const getStatusIcon = (status) => {
     switch (status) {
@@ -167,7 +230,110 @@ export default function DashboardPage() {
   }, []);
 
   return (
-    <div className={dashboardStyles.pageContainer}>
+    <>
+      <Navbar />
+      <AdminPageBackground />
+      <div className={dashboardStyles.pageContainer}>
+        {toast && (
+          <div className={dashboardStyles.toastContainer}>
+            <div
+              className={dashboardStyles.toast(toast.type)}
+              role="status"
+              aria-live="polite"
+            >
+              <span
+                className={dashboardStyles.toastIconWrap(toast.type)}
+                aria-hidden="true"
+              >
+                {toast.type === "delete" ? (
+                  <Trash2 className={AdminRemainingStyles.dashboard.icon5} />
+                ) : (
+                  <CheckCircle className={AdminRemainingStyles.dashboard.icon5} />
+                )}
+              </span>
+              <div className={AdminRemainingStyles.orders.inlineMessage}>
+                {toast.message}
+              </div>
+              <button
+                onClick={() => setToast(null)}
+                className={dashboardStyles.toastCloseButton}
+                aria-label="Close notification"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
+        {deleteTarget && (
+          <div className={dashboardStyles.deleteConfirmContainer}>
+            <div className={dashboardStyles.deleteConfirmCard}>
+              <span className={dashboardStyles.deleteConfirmIconWrap}>
+                <Trash2 className={AdminRemainingStyles.dashboard.icon5} />
+              </span>
+              <div className={AdminRemainingStyles.dashboard.flexibleContent}>
+                <div className={dashboardStyles.deleteConfirmTitle}>
+                  Delete order {deleteTarget.displayId || deleteTarget.id}?
+                </div>
+                <div className={dashboardStyles.deleteConfirmText}>
+                  This removes {deleteTarget.customer.name}&apos;s order from
+                  the list.
+                </div>
+                <div className={dashboardStyles.deleteConfirmActions}>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(null)}
+                    className={dashboardStyles.deleteCancelButton}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={confirmDeleteOrder}
+                    className={dashboardStyles.deleteConfirmButton}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+        {cancelTarget && (
+          <div className={dashboardStyles.deleteConfirmContainer}>
+            <div className={dashboardStyles.deleteConfirmCard}>
+              <span className={dashboardStyles.deleteConfirmIconWrap}>
+                <XCircle className={AdminRemainingStyles.dashboard.icon5} />
+              </span>
+              <div className={AdminRemainingStyles.dashboard.flexibleContent}>
+                <div className={dashboardStyles.deleteConfirmTitle}>
+                  Cancel order {cancelTarget.displayId || cancelTarget.id}?
+                </div>
+                <div className={dashboardStyles.deleteConfirmText}>
+                  This action changes the order status to cancelled.
+                </div>
+                <div className={dashboardStyles.deleteConfirmActions}>
+                  <button
+                    type="button"
+                    onClick={() => setCancelTarget(null)}
+                    className={dashboardStyles.deleteCancelButton}
+                  >
+                    Keep order
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleStatusChange(cancelTarget.id, "Cancelled", true);
+                      setCancelTarget(null);
+                    }}
+                    className={dashboardStyles.deleteConfirmButton}
+                  >
+                    Confirm cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       {/* Customer Details Modal */}
       {selectedOrder && (
         <div className={dashboardStyles.modalOverlay}>
@@ -213,33 +379,33 @@ export default function DashboardPage() {
                           {selectedOrder.paymentStatus}
                         </span>
                       </div>
-                      <div>
-                        <p className={dashboardStyles.modalInfoLabel}>
-                          Order ID
-                        </p>
-                        <p className={dashboardStyles.modalInfoValue}>
-                          {selectedOrder.displayId}
-                        </p>
-                      </div>
-                      <div>
-                        <p className={dashboardStyles.modalInfoLabel}>
-                          Status
-                        </p>
-                        <span
-                          className={`${dashboardStyles.statusIconContainer} ${dashboardStyles.getStatusColor(selectedOrder.orderStatus)}`}
-                        >
-                          {getStatusIcon(selectedOrder.orderStatus)}
-                          {getOrderStatusLabel(selectedOrder.orderStatus)}
-                        </span>
-                      </div>
-                      <div>
-                        <p className={dashboardStyles.modalInfoLabel}>
-                          Total Amount
-                        </p>
-                        <p className={dashboardStyles.modalInfoValue}>
-                          Rs {formatPrice(getOrderTotal(selectedOrder, false))}
-                        </p>
-                      </div>
+                    </div>
+                    <div>
+                      <p className={dashboardStyles.modalInfoLabel}>
+                        Order ID
+                      </p>
+                      <p className={dashboardStyles.modalInfoValue}>
+                        {selectedOrder.displayId}
+                      </p>
+                    </div>
+                    <div>
+                      <p className={dashboardStyles.modalInfoLabel}>
+                        Status
+                      </p>
+                      <span
+                        className={`${dashboardStyles.statusIconContainer} ${dashboardStyles.getStatusColor(selectedOrder.orderStatus)}`}
+                      >
+                        {getStatusIcon(selectedOrder.orderStatus)}
+                        {getOrderStatusLabel(selectedOrder.orderStatus)}
+                      </span>
+                    </div>
+                    <div>
+                      <p className={dashboardStyles.modalInfoLabel}>
+                        Total Amount
+                      </p>
+                      <p className={dashboardStyles.modalInfoValue}>
+                        Rs {formatPrice(getOrderTotal(selectedOrder, false))}
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -659,9 +825,11 @@ export default function DashboardPage() {
                           {order.paymentStatus === "Online" ? (
                             <CreditCard
                               className={dashboardStyles.paymentIcon}
-                            />) : (
-                            <Wallet className={dashboardStyles.paymentIcon} />}
-                          )}<span className={dashboardStyles.paymentText}>
+                            />
+                          ) : (
+                            <Wallet className={dashboardStyles.paymentIcon} />
+                          )}
+                          <span className={dashboardStyles.paymentText}>
                             {order.paymentStatus}
                           </span>
                         </div>
@@ -731,6 +899,6 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 }
