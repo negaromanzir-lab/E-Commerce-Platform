@@ -1,144 +1,217 @@
-<div className={dashboardStyles.pageContainer}>
-        {deleteTarget && (
-          <div className={dashboardStyles.deleteConfirmContainer}>
-            <div className={dashboardStyles.deleteConfirmCard}>
-              <span className={dashboardStyles.deleteConfirmIconWrap}>
-                <Trash2 className={AdminRemainingStyles.dashboard.icon5} />
-              </span>
-              <div className={AdminRemainingStyles.dashboard.flexibleContent}>
-                <div className={dashboardStyles.deleteConfirmTitle}>
-                  Delete order {deleteTarget.displayId || deleteTarget.id}?
-                </div>
-                <div className={dashboardStyles.deleteConfirmText}>
-                  This removes {deleteTarget.customer.name}&apos;s order from the
-                  list.
-                </div>
-                <div className={dashboardStyles.deleteConfirmActions}>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(null)}
-                    className={dashboardStyles.deleteCancelButton}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={confirmDeleteOrder}
-                    disabled={pendingAction === `delete-${deleteTarget.id}`}
-                    className={dashboardStyles.deleteConfirmButton}
-                  >
-                    {pendingAction === `delete-${deleteTarget.id}` && (
-                      <Loader2 className={AdminRemainingStyles.dashboard.smallSpinner} />
-                    )}
-                    {pendingAction === `delete-${deleteTarget.id}`
-                      ? "Deleting..."
-                      : "Delete"}
-                  </button>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                className={dashboardStyles.deleteConfirmClose}
-                aria-label="Close delete confirmation"
-              >
-                <X className={AdminRemainingStyles.dashboard.icon4} />
-              </button>
-            </div>
-          </div>
-        )}
-        {cancelTarget && (
-          <div className={dashboardStyles.deleteConfirmContainer}>
-            <div className={dashboardStyles.deleteConfirmCard}>
-              <span className={dashboardStyles.deleteConfirmIconWrap}>
-                <XCircle className={AdminRemainingStyles.dashboard.icon5} />
-              </span>
-              <div className={AdminRemainingStyles.dashboard.flexibleContent}>
-                <div className={dashboardStyles.deleteConfirmTitle}>
-                  Cancel order {cancelTarget.displayId || cancelTarget.id}?
-                </div>
-                <div className={dashboardStyles.deleteConfirmText}>
-                  This action changes the order status to cancelled.
-                </div>
-                <div className={dashboardStyles.deleteConfirmActions}>
-                  <button
-                    type="button"
-                    onClick={() => setCancelTarget(null)}
-                    className={dashboardStyles.deleteCancelButton}
-                  >
-                    Keep order
-                  </button>
-                  <button
-                    type="button"
-                    disabled={pendingAction === `status-${cancelTarget.id}`}
-                    onClick={async () => {
-                      await handleStatusChange(
-                        cancelTarget.id,
-                        "Cancelled",
-                        true,
-                      );
-                      setCancelTarget(null);
-                    }}
-                    className={dashboardStyles.deleteConfirmButton}
-                  >
-                    {pendingAction === `status-${cancelTarget.id}` && (
-                      <Loader2 className={AdminRemainingStyles.dashboard.smallSpinner} />
-                    )}
-                    {pendingAction === `status-${cancelTarget.id}`
-                      ? "Cancelling..."
-                      : "Confirm cancel"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+"use client";
 
-        {/* Customer Details Modal */}
-        {selectedOrder && (
-          <div className={dashboardStyles.modalOverlay}>
-            <div className={dashboardStyles.modalContainer}>
-              <div className={dashboardStyles.modalHeader}>
-                <div className={dashboardStyles.modalTitleContainer}>
-                  <h2 className={dashboardStyles.modalTitle}>
-                    Customer Details
-                  </h2>
-                  <button
-                    onClick={() => setSelectedOrder(null)}
-                    className={dashboardStyles.modalCloseButton}
-                    aria-label="Close modal"
-                  >
-                    <X className={dashboardStyles.modalCloseIcon} />
-                  </button>
-                </div>
+import { useEffect, useState } from "react";
+import Navbar from "@/components/Navbar";
+import AdminPageBackground from "@/components/AdminPageBackground";
+import {
+  dashboardStyles,
+  AdminRemainingStyles,
+} from "@/app/styles/dummyStyles";
+import { api } from "@/lib/api";
+import {
+  getAvailableStatusOptions,
+  getOrderStatusLabel,
+  getOrderTotal,
+  matchesOrderStatusFilter,
+  toDisplayOrder,
+} from "@/lib/orders";
+import { statusFlow } from "@/dummyData";
 
-                <div className={dashboardStyles.modalSection}>
-                  {/* Order Info */}
-                  <div className={dashboardStyles.modalInfoCard}>
-                    <h3 className={dashboardStyles.modalInfoTitle}>
-                      Order Information
-                    </h3>
-                    <div className={dashboardStyles.modalGrid}>
-                      <div>
-                        <p className={dashboardStyles.modalInfoLabel}>
-                          Payment Status
-                        </p>
-                        <div
-                          className={dashboardStyles.paymentBadge(
-                            selectedOrder.paymentStatus,
-                          )}
-                        >
-                          {selectedOrder.paymentStatus === "Online" ? (
-                            <CreditCard
-                              className={dashboardStyles.paymentIcon}
-                            />
-                          ) : (
-                            <Wallet className={dashboardStyles.paymentIcon} />
-                          )}
-                          <span className={dashboardStyles.paymentText}>
-                            {selectedOrder.paymentStatus}
-                          </span>
-                        </div>
+export default function DashboardPage() {
+  const [orders, setOrders] = useState([]);
+  const [ordersLoading, setOrdersLoading] = useState(true);
+  const [ordersError, setOrdersError] = useState("");
+  const [selectedOrder, setSelectedOrder] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [selectedStatus, setSelectedStatus] = useState("All");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [toast, setToast] = useState(null);
+  const [pendingAction, setPendingAction] = useState(null);
+
+  const formatPrice = (price) =>
+    new Intl.NumberFormat("en-IN", {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    }).format(price);
+
+  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const [ordersLocal, setOrdersLocal] = useState([]);
+
+  const loadOrders = async () => {
+    try {
+      const result = await api("/orders");
+      setOrdersLocal(result.orders.map(toDisplayOrder));
+      setOrdersError("");
+    } catch (error) {
+      console.error(error);
+      setOrdersError("Orders could not load. Check the connection and try again.");
+    } finally {
+      setOrdersLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const initialLoad = window.setTimeout(loadOrders, 0);
+    const refresh = window.setInterval(loadOrders, 15000);
+    return () => {
+      window.clearTimeout(initialLoad);
+      window.clearInterval(refresh);
+    };
+  }, []);
+
+  const [displayedOrders] = useState(() => {
+    const filtered = ordersLocal.filter((order) => {
+      const matchesStatus = selectedStatus === "All"
+        || order.orderStatus === selectedStatus;
+      const matchesSearch =
+        normalizedSearch === "" ||
+        String(order.displayId).toLowerCase().includes(normalizedSearch) ||
+        order.customer.name.toLowerCase().includes(normalizedSearch) ||
+        order.customer.mobile.includes(normalizedSearch);
+      return matchesStatus && matchesSearch;
+    });
+    return [...filtered].sort((a, b) => {
+      const da = new Date(a.date || 0).getTime();
+      const db = new Date(b.date || 0).getTime();
+      return db - da;
+    });
+  }, [ordersLocal, normalizedSearch, selectedStatus]);
+
+  const getStatusIcon = (status) => {
+    switch (status) {
+      case "Delivered":
+      case "Order Confirmed":
+      case "Confirmed":
+        return <CheckCircle className={dashboardStyles.statusIcon} />;
+      case "Cancelled":
+        return <XCircle className={dashboardStyles.statusIcon} />;
+      case "Shipped / Dispatched":
+      case "Out for Delivery":
+      case "Shipped":
+        return <TruckElectric className={dashboardStyles.statusIcon} />;
+      case "Order Placed":
+      case "Processing / Being Prepared":
+      case "Ready for Pickup":
+      default:
+        return <PackageIcon className={dashboardStyles.statusIcon} />;
+    }
+  };
+
+  const handleStatusChange = async (orderId, newStatus, confirmed = false) => {
+    if (newStatus === "Cancelled" && !confirmed) {
+      setCancelTarget(
+        ordersLocal.find((order) => order.id === orderId) || { id: orderId },
+      );
+      return;
+    }
+    try {
+      await api(`/orders/status/${orderId}`, {
+        method: "PUT",
+        body: JSON.stringify({ orderStatus: newStatus }),
+      });
+    } catch (error) {
+      console.error(error);
+      return;
+    }
+    setOrdersLocal((prev) =>
+      prev.map((order) =>
+        order.id === orderId
+          ? {
+              ...order,
+              orderStatus: newStatus,
+              paymentState:
+                newStatus === "Delivered" && order.paymentMethod === "COD"
+                  ? "Paid"
+                  : order.paymentState,
+            }
+          : order,
+      ),
+    );
+    setToast({
+      message: `Order status updated to ${getOrderStatusLabel(newStatus)}.`,
+      type: newStatus === "Cancelled" ? "delete" : "success",
+    });
+    window.setTimeout(() => setToast(null), 3000);
+  };
+
+  const removeOrder = (orderId) => {
+    setDeleteTarget(ordersLocal.find((order) => order.id === orderId) || null);
+  };
+
+  const confirmDeleteOrder = async () => {
+    if (!deleteTarget) return;
+    try {
+      await api(`/orders/${deleteTarget.id}`, { method: "DELETE" });
+    } catch (error) {
+      console.error(error);
+      return;
+    }
+    setOrdersLocal((prev) => prev.filter((order) => order.id !== deleteTarget.id));
+    setSelectedOrder(null);
+    setDeleteTarget(null);
+    setToast({ message: "Order deleted successfully", type: "delete" });
+    window.setTimeout(() => setToast(null), 3000);
+  };
+
+  useEffect(() => {
+    const handleEscape = (e) => {
+      if (e.key === "Escape") {
+        setSelectedOrder(null);
+        setCancelTarget(null);
+        setDeleteTarget(null);
+      }
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, []);
+
+  return (
+    <div className={dashboardStyles.pageContainer}>
+      {/* Customer Details Modal */}
+      {selectedOrder && (
+        <div className={dashboardStyles.modalOverlay}>
+          <div className={dashboardStyles.modalContainer}>
+            <div className={dashboardStyles.modalHeader}>
+              <div className={dashboardStyles.modalTitleContainer}>
+                <h2 className={dashboardStyles.modalTitle}>
+                  Customer Details
+                </h2>
+                <button
+                  onClick={() => setSelectedOrder(null)}
+                  className={dashboardStyles.modalCloseButton}
+                  aria-label="Close modal"
+                >
+                  <X className={dashboardStyles.modalCloseIcon} />
+                </button>
+              </div>
+
+              <div className={dashboardStyles.modalSection}>
+                {/* Order Info */}
+                <div className={dashboardStyles.modalInfoCard}>
+                  <h3 className={dashboardStyles.modalInfoTitle}>
+                    Order Information
+                  </h3>
+                  <div className={dashboardStyles.modalGrid}>
+                    <div>
+                      <p className={dashboardStyles.modalInfoLabel}>
+                        Payment Status
+                      </p>
+                      <div
+                        className={dashboardStyles.paymentBadge(
+                          selectedOrder.paymentStatus,
+                        )}
+                      >
+                        {selectedOrder.paymentStatus === "Online" ? (
+                          <CreditCard
+                            className={dashboardStyles.paymentIcon}
+                          />
+                        ) : (
+                          <Wallet className={dashboardStyles.paymentIcon} />
+                        )}
+                        <span className={dashboardStyles.paymentText}>
+                          {selectedOrder.paymentStatus}
+                        </span>
                       </div>
                       <div>
                         <p className={dashboardStyles.modalInfoLabel}>
@@ -149,7 +222,9 @@
                         </p>
                       </div>
                       <div>
-                        <p className={dashboardStyles.modalInfoLabel}>Status</p>
+                        <p className={dashboardStyles.modalInfoLabel}>
+                          Status
+                        </p>
                         <span
                           className={`${dashboardStyles.statusIconContainer} ${dashboardStyles.getStatusColor(selectedOrder.orderStatus)}`}
                         >
@@ -167,133 +242,126 @@
                       </div>
                     </div>
                   </div>
+                </div>
 
-                  {/* Customer Info */}
-                  <div className={dashboardStyles.modalInfoCard}>
-                    <h3 className={dashboardStyles.modalInfoTitle}>
-                      Customer Information
-                    </h3>
-                    <div className={AdminRemainingStyles.dashboard.detailsStack}>
-                      <div className={dashboardStyles.customerInfoItem}>
-                        <div className={dashboardStyles.customerIconContainer}>
-                          <User
-                            className={dashboardStyles.customerIcon}
-                            style={dashboardStyles.customerNameIcon}
-                          />
-                        </div>
-                        <div>
-                          <p className={dashboardStyles.modalInfoLabel}>
-                            Full Name
-                          </p>
-                          <p className={dashboardStyles.modalInfoValue}>
-                            {selectedOrder.customer.name}
-                          </p>
-                        </div>
+                {/* Customer Info */}
+                <div className={dashboardStyles.modalInfoCard}>
+                  <h3 className={dashboardStyles.modalInfoTitle}>
+                    Customer Information
+                  </h3>
+                  <div className={AdminRemainingStyles.dashboard.detailsStack}>
+                    <div className={dashboardStyles.customerInfoItem}>
+                      <div className={dashboardStyles.customerIconContainer}>
+                        <User
+                          className={dashboardStyles.customerIcon}
+                          style={dashboardStyles.customerNameIcon}
+                        />
                       </div>
-
-                      <div className={dashboardStyles.customerInfoItem}>
-                        <div className={dashboardStyles.customerIconContainer}>
-                          <Phone
-                            className={dashboardStyles.customerIcon}
-                            style={dashboardStyles.customerPhoneIcon}
-                          />
-                        </div>
-                        <div>
-                          <p className={dashboardStyles.modalInfoLabel}>
-                            Mobile Number
-                          </p>
-                          <p className={dashboardStyles.modalInfoValue}>
-                            {selectedOrder.customer.mobile}
-                          </p>
-                        </div>
+                      <div>
+                        <p className={dashboardStyles.modalInfoLabel}>
+                          Full Name
+                        </p>
+                        <p className={dashboardStyles.modalInfoValue}>
+                          {selectedOrder.customer.name}
+                        </p>
                       </div>
+                    </div>
 
-                      <div className={dashboardStyles.customerInfoItem}>
-                        <div className={dashboardStyles.customerIconContainer}>
-                          <MapPin
-                            className={dashboardStyles.customerIcon}
-                            style={dashboardStyles.customerAddressIcon}
-                          />
-                        </div>
-                        <div>
-                          <p className={dashboardStyles.modalInfoLabel}>
-                            Address
-                          </p>
-                          <p className={dashboardStyles.modalInfoValue}>
-                            {selectedOrder.customer.address}
-                          </p>
-                          <p className={AdminRemainingStyles.dashboard.mutedSubtext}>
-                            Pincode: {selectedOrder.customer.pincode}
-                          </p>
-                        </div>
+                    <div className={dashboardStyles.customerInfoItem}>
+                      <div className={dashboardStyles.customerIconContainer}>
+                        <Phone
+                          className={dashboardStyles.customerIcon}
+                          style={dashboardStyles.customerPhoneIcon}
+                        />
+                      </div>
+                      <div>
+                        <p className={dashboardStyles.modalInfoLabel}>
+                          Mobile Number
+                        </p>
+                        <p className={dashboardStyles.modalInfoValue}>
+                          {selectedOrder.customer.mobile}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className={dashboardStyles.customerInfoItem}>
+                      <div className={dashboardStyles.customerIconContainer}>
+                        <MapPin
+                          className={dashboardStyles.customerIcon}
+                          style={dashboardStyles.customerAddressIcon}
+                        />
+                      </div>
+                      <div>
+                        <p className={dashboardStyles.modalInfoLabel}>
+                          Address
+                        </p>
+                        <p className={AdminRemainingStyles.dashboard.mutedSubtext}>
+                          Pincode: {selectedOrder.customer.pincode}
+                        </p>
                       </div>
                     </div>
                   </div>
+                </div>
 
-                  {/* Product Details */}
-                  <div className={dashboardStyles.productDetailsCard}>
-                    <h3
-                      className={dashboardStyles.modalInfoTitle}
-                    >
-                      Product Details
-                    </h3>
-                    <div className={AdminRemainingStyles.dashboard.productGrid}>
-                      {(selectedOrder.items || []).map((item, index) => (
-                        <div
-                          key={`${item.name}-${index}`}
-                          className={AdminRemainingStyles.dashboard.productCard}
-                        >
-                          {item.image && (
-                            <div
-                              className={dashboardStyles.productImageContainer}
-                            >
-                              <img
-                                src={item.image}
-                                alt={item.name}
-                                className={dashboardStyles.productImage}
-                              />
-                            </div>
-                          )}
-                          <div className={AdminRemainingStyles.dashboard.productContent}>
-                            <p className={AdminRemainingStyles.dashboard.productName}>
-                              {item.name}
-                            </p>
-                            {item.brand && (
-                              <p className={AdminRemainingStyles.dashboard.productBrand}>
-                                Brand: {item.brand}
-                              </p>
-                            )}
-                            <div className={AdminRemainingStyles.dashboard.productMeta}>
-                              {item.size && (
-                                <span>
-                                  <span className={AdminRemainingStyles.dashboard.mutedValue}>Size:</span>{" "}
-                                  {item.size}
-                                </span>
-                              )}
-                              {item.color && (
-                                <span>
-                                  <span className={AdminRemainingStyles.dashboard.mutedValue}>
-                                    Colour:
-                                  </span>{" "}
-                                  {item.color}
-                                </span>
-                              )}
-                              <span>
-                                <span className={AdminRemainingStyles.dashboard.mutedValue}>Qty:</span>{" "}
-                                {item.quantity}
-                              </span>
-                              <span className={AdminRemainingStyles.dashboard.successValue}>
-                                Price: Rs {formatPrice(item.price)}
-                              </span>
-                            </div>
+                {/* Product Details */}
+                <div className={dashboardStyles.productDetailsCard}>
+                  <h3 className={dashboardStyles.modalInfoTitle}>
+                    Product Details
+                  </h3>
+                  <div className={AdminRemainingStyles.dashboard.productGrid}>
+                    {(selectedOrder.items || []).map((item, index) => (
+                      <div
+                        key={`${item.name}-${index}`}
+                        className={AdminRemainingStyles.dashboard.productCard}
+                      >
+                        {item.image && (
+                          <div
+                            className={dashboardStyles.productImageContainer}
+                          >
+                            <img
+                              src={item.image}
+                              alt={item.name}
+                              className={dashboardStyles.productImage}
+                            />
                           </div>
-                          <div className={AdminRemainingStyles.dashboard.screenReaderOnly}>
-                            {item.name} — {item.quantity} × Rs{" "}
-                            {formatPrice(item.price)}
+                        )}
+                        <div className={AdminRemainingStyles.dashboard.productContent}>
+                          <p className={AdminRemainingStyles.dashboard.productName}>
+                            {item.name}
+                          </p>
+                          {item.brand && (
+                            <p className={AdminRemainingStyles.dashboard.productBrand}>
+                              Brand: {item.brand}
+                            </p>
+                          )}
+                          <div className={AdminRemainingStyles.dashboard.productMeta}>
+                            {item.size && (
+                              <span>
+                                <span className={AdminRemainingStyles.dashboard.mutedValue}>
+                                  Size:</span>{" "}
+                                {item.size}
+                              </span>
+                            )} {item.color && (
+                              <span>
+                                <span className={AdminRemainingStyles.dashboard.mutedValue}>
+                                  Colour:</span>{" "}
+                                {item.color}
+                              </span>
+                            )} <span>
+                              <span className={AdminRemainingStyles.dashboard.mutedValue}>Qty:</span>{" "}
+                              {item.quantity}
+                            </span>
+                            <span className={AdminRemainingStyles.dashboard.successValue}>
+                              Price: Rs {formatPrice(item.price)}
+                            </span>
                           </div>
                         </div>
-                      ))}
-                    </div>
+                        <div className={AdminRemainingStyles.dashboard.screenReaderOnly}>
+                          {item.name} — {item.quantity} × Rs{" "}
+                          {formatPrice(item.price)}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
 
@@ -308,19 +376,19 @@
               </div>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Full-width header */}
-        <div className={dashboardStyles.headerContainer}>
-          <div className={AdminRemainingStyles.dashboard.sectionHeader}>
-            <div>
-              <h1 className={dashboardStyles.headerTitle}>
-                Dashboard Overview
-              </h1>
-              <p className={dashboardStyles.headerSubtitle}>
-                Welcome back! Here&apos;s what&apos;s happening with your store today.
-              </p>
-            </div>
+      {/* Full-width header */}
+      <div className={dashboardStyles.headerContainer}>
+        <div className={AdminRemainingStyles.dashboard.sectionHeader}>
+          <div>
+            <h1 className={dashboardStyles.headerTitle}>
+              Dashboard Overview
+            </h1>
+            <p className={dashboardStyles.headerSubtitle}>
+              Welcome back! Here's what's happening with your store today.
+            </p>
           </div>
 
           {/* Upper cards */}
@@ -349,7 +417,9 @@
           {/* Header */}
           <div className={dashboardStyles.ordersHeader}>
             <div>
-              <h2 className={dashboardStyles.ordersTitle}>Latest Orders</h2>
+              <h2 className={dashboardStyles.ordersTitle}>
+                Latest Orders
+              </h2>
               <p className={dashboardStyles.ordersSubtitle}>
                 Manage and track all customer orders
               </p>
@@ -419,7 +489,7 @@
 
                           {/* native select for status change on mobile */}
                           <select
-                            value={""}
+                            value=""
                             onChange={(e) => {
                               const newStatus = e.target.value;
                               if (newStatus)
@@ -442,71 +512,70 @@
                       </div>
 
                       {/* compact grid with labels and values to avoid horizontal overflow */}
-                      <div className={dashboardStyles.mobileDetailsGrid}>
-                        <div className={AdminRemainingStyles.dashboard.column}>
-                          <span className={dashboardStyles.mobileDetailLabel}>
-                            Total Payment
-                          </span>
-                          <span className={dashboardStyles.mobileDetailValue}>
-                            Rs {formatPrice(getOrderTotal(order, false))}
-                          </span>
-                        </div>
-
-                        <div className={AdminRemainingStyles.dashboard.column}>
-                          <span className={dashboardStyles.mobileDetailLabel}>
-                            Payment
-                          </span>
-                          <span className={dashboardStyles.mobileDetailValue}>
-                            {order.paymentStatus}
-                          </span>
-                        </div>
-
-                        <div className={AdminRemainingStyles.dashboard.column}>
-                          <span className={dashboardStyles.mobileDetailLabel}>
-                            Customer
-                          </span>
-                          <span className={dashboardStyles.mobileDetailValue}>
-                            {order.customer.mobile}
-                          </span>
-                        </div>
-
-                        <div className={AdminRemainingStyles.dashboard.column}>
-                          <span className={dashboardStyles.mobileDetailLabel}>
-                            Status
-                          </span>
-                          <span
-                            className={`${AdminRemainingStyles.shared.statusBadgePrefix} ${dashboardStyles.getStatusColor(order.orderStatus)} ${AdminRemainingStyles.shared.statusBadgeSuffix}`}
-                          >
-                            {getOrderStatusLabel(order.orderStatus)}
-                          </span>
-                        </div>
-
-                        <div className={AdminRemainingStyles.dashboard.column}>
-                          <span className={dashboardStyles.mobileDetailLabel}>
-                            Order ID
-                          </span>
-                          <span className={dashboardStyles.mobileDetailValue}>
-                            {order.displayId || order.id}
-                          </span>
-                        </div>
+                      <div className={AdminRemainingStyles.dashboard.column}>
+                        <span className={dashboardStyles.mobileDetailLabel}>
+                          Total Payment
+                        </span>
+                        <span className={dashboardStyles.mobileDetailValue}>
+                          Rs {formatPrice(getOrderTotal(order, false))}
+                        </span>
                       </div>
 
-                      <div className={dashboardStyles.mobileActions}>
-                        <button
-                          onClick={() => setSelectedOrder(order)}
-                          className={dashboardStyles.mobileViewButton}
-                          aria-label={`View customer details for order ${order.id}`}
-                        >
-                          View
-                        </button>
-                        <button
-                          onClick={() => removeOrder(order.id)}
-                          className={dashboardStyles.mobileDeleteButton}
-                          aria-label={`Delete order ${order.id}`}
-                        >
-                          Delete
-                        </button>
+                      <div className={AdminRemainingStyles.dashboard.column}>
+                        <span className={dashboardStyles.mobileDetailLabel}>
+                          Payment
+                        </span>
+                        <span className={dashboardStyles.mobileDetailValue}>
+                          {order.paymentStatus}
+                        </span>
                       </div>
+
+                      <div className={AdminRemainingStyles.dashboard.column}>
+                        <span className={dashboardStyles.mobileDetailLabel}>
+                          Customer
+                        </span>
+                        <span className={dashboardStyles.mobileDetailValue}>
+                          {order.customer.mobile}
+                        </span>
+                      </div>
+
+                      <div className={AdminRemainingStyles.dashboard.column}>
+                        <span className={dashboardStyles.mobileDetailLabel}>
+                          Status
+                        </span>
+                        <span
+                          className={`${AdminRemainingStyles.shared.statusBadgePrefix} ${dashboardStyles.getStatusColor(order.orderStatus)} ${AdminRemainingStyles.shared.statusBadgeSuffix}`}
+                        >
+                          {getOrderStatusLabel(order.orderStatus)}
+                        </span>
+                      </div>
+
+                      <div className={AdminRemainingStyles.dashboard.column}>
+                        <span className={dashboardStyles.mobileDetailLabel}>
+                          Order ID
+                        </span>
+                        <span className={dashboardStyles.mobileDetailValue}>
+                          {order.displayId || order.id}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* mobileActions */}
+                    <div className={dashboardStyles.mobileActions}>
+                      <button
+                        onClick={() => setSelectedOrder(order)}
+                        className={dashboardStyles.mobileViewButton}
+                        aria-label={`View customer details for order ${order.id}`}
+                      >
+                        View
+                      </button>
+                      <button
+                        onClick={() => removeOrder(order.id)}
+                        className={dashboardStyles.mobileDeleteButton}
+                        aria-label={`Delete order ${order.id}`}
+                      >
+                        Delete
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -590,11 +659,9 @@
                           {order.paymentStatus === "Online" ? (
                             <CreditCard
                               className={dashboardStyles.paymentIcon}
-                            />
-                          ) : (
-                            <Wallet className={dashboardStyles.paymentIcon} />
-                          )}
-                          <span className={dashboardStyles.paymentText}>
+                            />) : (
+                            <Wallet className={dashboardStyles.paymentIcon} />}
+                          )}<span className={dashboardStyles.paymentText}>
                             {order.paymentStatus}
                           </span>
                         </div>
@@ -608,8 +675,7 @@
                             handleStatusChange(order.id, event.target.value)
                           }
                           disabled={
-                            isDisabled ||
-                            pendingAction === `status-${order.id}`
+                            isDisabled || pendingAction === `status-${order.id}`
                           }
                           className={`${dashboardStyles.desktopStatusSelect} ${dashboardStyles.getStatusColor(order.orderStatus)}`}
                           aria-label={`Change status for order ${order.displayId}`}
@@ -665,3 +731,6 @@
           </div>
         </div>
       </div>
+    </div>
+  );
+}
