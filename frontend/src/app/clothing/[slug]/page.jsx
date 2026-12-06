@@ -6,6 +6,7 @@ import Image from "next/image";
 import { Search, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { usePathname } from "next/navigation";
+import { CLOTHING_PRODUCTS } from "@/dummylistcategory";
 import { api } from "@/lib/api";
 import {
   buildVariantLabel,
@@ -94,12 +95,12 @@ export default function ClothingPage() {
       .then((r) => setApiProducts(r.products || []))
       .catch(() => setApiProducts([]));
   }, [clothingKey]);
-  const rawByGender = useMemo(
-    () =>
-      apiProducts.reduce(
+  const rawByGender = useMemo(() => {
+    if (apiProducts.length > 0) {
+      return apiProducts.reduce(
         (groups, p) => {
           const item = {
-            id: p._id,
+            id: p._id || p.id,
             name: p.name,
             brand: p.brand,
             image: p.variants?.[0]?.images?.[0]?.url || "",
@@ -122,9 +123,16 @@ export default function ClothingPage() {
           return groups;
         },
         { men: [], women: [] },
-      ),
-    [apiProducts],
-  );
+      );
+    }
+
+    const fallback = CLOTHING_PRODUCTS[clothingKey];
+    if (!fallback) return { men: [], women: [] };
+    return {
+      men: Array.isArray(fallback.men) ? fallback.men : [],
+      women: Array.isArray(fallback.women) ? fallback.women : [],
+    };
+  }, [apiProducts, clothingKey]);
 
   const { addToCart, getItemQuantity, setItemQuantity, removeFromCart } =
     useCart();
