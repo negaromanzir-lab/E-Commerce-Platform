@@ -1,12 +1,12 @@
 import React from "react";
 import {
-  Facebook,
-  Github,
+  Camera,
+  Code2,
+  Globe,
   Home,
-  Instagram,
   Package,
   Phone,
-  Twitter,
+  Share2,
 } from "lucide-react";
 
 export const sampleOrders = [
@@ -201,10 +201,10 @@ export const sampleOrders = [
 
 
 export const socialIcons = [
-  { name: "Twitter", icon: <Twitter size={18} />, link: "#" },
-  { name: "GitHub", icon: <Github size={18} />, link: "#" },
-  { name: "Instagram", icon: <Instagram size={18} />, link: "#" },
-  { name: "Facebook", icon: <Facebook size={18} />, link: "#" },
+  { name: "Twitter", icon: <Share2 size={18} />, link: "#" },
+  { name: "GitHub", icon: <Code2 size={18} />, link: "#" },
+  { name: "Instagram", icon: <Camera size={18} />, link: "#" },
+  { name: "Facebook", icon: <Globe size={18} />, link: "#" },
 ];
 
 
