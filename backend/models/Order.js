@@ -59,13 +59,20 @@ export function toOrder(row, { user = null, products = new Map() } = {}) {
   };
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(value) {
+  return typeof value === "string" && UUID_RE.test(value);
+}
+
 async function hydrationContext(rows, { withUser = false } = {}) {
   const productIds = [
     ...new Set(
       rows.flatMap((row) =>
         (Array.isArray(row.items) ? row.items : [])
           .map((item) => item.product)
-          .filter((id) => typeof id === "string"),
+          .filter(isUuid),
       ),
     ),
   ];
@@ -81,7 +88,9 @@ async function hydrationContext(rows, { withUser = false } = {}) {
 
   const users = new Map();
   if (withUser) {
-    const userIds = [...new Set(rows.map((row) => row.user_id))];
+    const userIds = [
+      ...new Set(rows.map((row) => row.user_id).filter(isUuid)),
+    ];
     if (userIds.length) {
       const { rows: userRows } = await query(
         `SELECT id, name, email, role FROM users WHERE id = ANY($1::uuid[])`,
@@ -119,7 +128,7 @@ async function enrichSnapshot(items) {
     ...new Set(
       items
         .map((item) => item.product)
-        .filter((id) => typeof id === "string" && id.length === 36),
+        .filter(isUuid),
     ),
   ];
 
