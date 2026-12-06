@@ -1,3 +1,100 @@
+"use client";
+
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+
+import { api, getCurrentUser } from "@/lib/api";
+import { normalizeVariantLabel } from "@/lib/catalog-utils";
+
+const CartContext = createContext(null);
+const initialState = { items: {} };
+
+function makeKey(id, variantLabel) {
+  return `${id ?? ""}::${variantLabel ?? ""}`;
+}
+
+function resolveLabel(value) {
+  if (!value) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "object") {
+    return (
+      value.variantLabel ?? value.volumeLabel ?? value.volume ?? value.label ?? ""
+    );
+  }
+  return String(value);
+}
+
+function cartReducer(state, action) {
+  switch (action.type) {
+    case "HYDRATE":
+      return { items: { ...(action.payload?.items || {}) } };
+
+    case "CLEAR":
+      return { items: {} };
+
+    case "ADD": {
+      const { item, qty = 1 } = action.payload || {};
+      if (!item) return state;
+      const label = resolveLabel(item.variantLabel ?? item.volumeLabel);
+      const key = makeKey(item.id, label);
+      const existing = state.items[key];
+      return {
+        items: {
+          ...state.items,
+          [key]: existing
+            ? { ...existing, ...item, qty: (existing.qty || 0) + qty }
+            : { ...item, qty },
+        },
+      };
+    }
+
+    case "SET_QTY": {
+      const { id, variantLabel, qty, extras } = action.payload || {};
+      const key = makeKey(id, variantLabel);
+      const existing = state.items[key];
+      if (!existing) return state;
+
+      const items = { ...state.items };
+      if (qty <= 0) {
+        delete items[key];
+      } else {
+        items[key] = { ...existing, ...(extras || {}), qty };
+      }
+      return { items };
+    }
+
+    case "REMOVE": {
+      const { id, variantLabel } = action.payload || {};
+      const key = makeKey(id, variantLabel);
+      if (!state.items[key]) return state;
+      const items = { ...state.items };
+      delete items[key];
+      return { items };
+    }
+
+    case "SET_CART_ID": {
+      const { id, variantLabel, cartId } = action.payload || {};
+      const key = makeKey(id, variantLabel);
+      if (!state.items[key]) return state;
+      return {
+        items: {
+          ...state.items,
+          [key]: { ...state.items[key], cartId },
+        },
+      };
+    }
+
+    default:
+      return state;
+  }
+}
+
 export function CartProvider({ children }) {
   const [state, dispatch] = useReducer(cartReducer, { items: {} });
   const [userId, setUserId] = useState(null);
@@ -247,3 +344,13 @@ export function CartProvider({ children }) {
     </CartContext.Provider>
   );
 }
+
+export function useCart() {
+  const context = useContext(CartContext);
+  if (!context) {
+    throw new Error("useCart must be used within a CartProvider");
+  }
+  return context;
+}
+
+export default CartContext;
