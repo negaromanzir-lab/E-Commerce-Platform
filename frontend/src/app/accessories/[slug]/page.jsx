@@ -5,7 +5,7 @@ import Image from "next/image";
 import { Search, X, ShoppingBag, Minus, Plus } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { usePathname } from "next/navigation";
-import { ACCESSORIES_LIST } from "@/dummyaccesorieslist";
+import { ACCESSORIES_LIST, ACCESSORIES_PRODUCTS } from "@/dummyaccesorieslist";
 import { api } from "@/lib/api";
 import {
   getColorImage,
@@ -90,12 +90,23 @@ export default function CategoryPage() {
       .then((r) => setApiProducts(r.products || []))
       .catch(() => setApiProducts([]));
   }, [categoryKey]);
-  const categoryData = useMemo(
-    () =>
-      apiProducts.reduce(
+  const fallbackKeyMap = {
+    belt: "belts",
+    socks: "cotton-socks",
+    cap: "dad-cap",
+    perfume: "eau-de-parfum",
+    handbags: "handbags",
+    necklace: "necklaces",
+    goggles: "goggles",
+    "tie-set": "ties",
+  };
+
+  const categoryData = useMemo(() => {
+    if (apiProducts.length > 0) {
+      return apiProducts.reduce(
         (groups, p) => {
           const item = {
-            id: p._id,
+            id: p._id || p.id,
             name: p.name,
             brand: p.brand,
             image: p.variants?.[0]?.images?.[0]?.url || "",
@@ -111,9 +122,20 @@ export default function CategoryPage() {
           return groups;
         },
         { men: [], women: [] },
-      ),
-    [apiProducts],
-  );
+      );
+    }
+
+    const fallbackKey = fallbackKeyMap[categoryKey] || categoryKey;
+    const fallback =
+      ACCESSORIES_PRODUCTS[fallbackKey] ||
+      Object.values(ACCESSORIES_PRODUCTS).find((entry) => entry.key === fallbackKey);
+
+    if (!fallback) return { men: [], women: [] };
+    return {
+      men: Array.isArray(fallback.men) ? fallback.men : [],
+      women: Array.isArray(fallback.women) ? fallback.women : [],
+    };
+  }, [apiProducts, categoryKey]);
 
   useEffect(() => {
     setSearchQuery("");
