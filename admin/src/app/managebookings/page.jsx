@@ -42,9 +42,10 @@ export default function ManageBookings() {
       setOrders(result.orders.map(toDisplayOrder));
       setOrdersError("");
     } catch (error) {
-      console.error(error);
+      console.warn("Failed to load orders:", error?.message || error);
       setOrdersError(
-        "Orders could not load. Check the connection and try again.",
+        error?.message ||
+          "Orders could not load. Check the connection and try again.",
       );
     } finally {
       setOrdersLoading(false);
