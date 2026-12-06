@@ -1,4 +1,258 @@
- <div className={addProductStyles.pageContainer}>
+"use client";
+
+import { useState, useEffect, useRef } from "react";
+import Navbar from "@/components/Navbar";
+import AdminPageBackground from "@/components/AdminPageBackground";
+import {
+  BadgeIndianRupee,
+  ChevronDown,
+  Hash,
+  Plus,
+  ShoppingBag,
+  Tag,
+  Trash2,
+  Upload,
+  User,
+} from "lucide-react";
+import toast, { Toaster } from "react-hot-toast";
+
+import {
+  AddAccessoriesPageStyles,
+  addProductStyles,
+  AdminRemainingStyles,
+} from "@/app/styles/dummyStyles";
+import { addProductCategories } from "@/dummyData";
+import { api } from "@/lib/api";
+import { createCatalogProduct, revokeObjectUrl } from "@/lib/product-form";
+
+const AddCategoriesPage = () => {
+  const [product, setProduct] = useState(createCatalogProduct);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const fileInputRef = useRef(null);
+  const prevImageUrlRef = useRef(null);
+
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setProduct((prev) => ({
+      ...prev,
+      [name]: value,
+      ...(name === "gender" && { category: "" }),
+    }));
+  };
+
+  const handleImageChange = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) {
+      if (!file.type.startsWith("image/")) {
+        toast.error("Please select an image file");
+        return;
+      }
+
+      if (prevImageUrlRef.current) {
+        revokeObjectUrl(prevImageUrlRef.current);
+        prevImageUrlRef.current = null;
+      }
+
+      const url = URL.createObjectURL(file);
+      prevImageUrlRef.current = url;
+
+      setProduct((prev) => ({
+        ...prev,
+        image: file,
+        imagePreview: url,
+      }));
+    }
+  };
+
+  const handleColorChange = (index, value) => {
+    const newColors = [...product.colors];
+    newColors[index] = { ...newColors[index], color: value };
+    setProduct((prev) => ({ ...prev, colors: newColors }));
+  };
+
+  const handleColorImageChange = (index, file) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      return toast.error("Please select an image file");
+    }
+    const reader = new FileReader();
+    reader.onloadend = () =>
+      setProduct((prev) => ({
+        ...prev,
+        image: prev.image || file,
+        colors: prev.colors.map((c, i) =>
+          i === index
+            ? { ...c, file, image: reader.result, imagePreview: reader.result }
+            : c,
+        ),
+      }));
+    reader.readAsDataURL(file);
+  };
+
+  const removeColorImage = (index) => {
+    setProduct((prev) => ({
+      ...prev,
+      colors: prev.colors.map((color, i) =>
+        i === index
+          ? { ...color, file: undefined, image: undefined, imagePreview: undefined }
+          : color,
+      ),
+    }));
+  };
+
+  const addColor = () =>
+    setProduct((prev) => ({
+      ...prev,
+      colors: [...prev.colors, { color: "" }],
+    }));
+
+  const removeColor = (index) => {
+    if (product.colors.length > 1) {
+      setProduct((prev) => ({
+        ...prev,
+        colors: prev.colors.filter((_, i) => i !== index),
+      }));
+    }
+  };
+
+  const handleSizeChange = (index, field, value) => {
+    const newSizes = [...product.sizes];
+    newSizes[index][field] = value;
+    setProduct((prev) => ({ ...prev, sizes: newSizes }));
+  };
+
+  const addSize = () =>
+    setProduct((prev) => ({
+      ...prev,
+      sizes: [...prev.sizes, { size: "", price: "" }],
+    }));
+
+  const removeSize = (index) => {
+    if (product.sizes.length > 1) {
+      setProduct((prev) => ({
+        ...prev,
+        sizes: prev.sizes.filter((_, i) => i !== index),
+      }));
+    }
+  };
+
+  const validateForm = () => {
+    if (!product.name.trim()) return toast.error("✗ Item name is required");
+    if (!product.brand.trim()) return toast.error("✗ Brand name is required");
+    if (!product.gender) return toast.error("✗ Please select gender");
+    if (!product.category) return toast.error("✗ Please select clothing type");
+
+    for (const color of product.colors) {
+      if (!color.color.trim()) {
+        return toast.error("✗ Please fill all color fields");
+      }
+      if (!color.file) {
+        return toast.error(`✗ Please upload an image for ${color.color}`);
+      }
+    }
+
+    for (const size of product.sizes) {
+      if (!size.size.trim() || !String(size.price).trim()) {
+        return toast.error("✗ Please fill all size and price fields");
+      }
+      if (isNaN(parseFloat(size.price))) {
+        return toast.error("✗ Price must be a valid number");
+      }
+    }
+
+    return true;
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!validateForm()) return;
+    setIsSubmitting(true);
+    try {
+      const variants = await Promise.all(
+        product.colors.map(async (c) => {
+          if (!c.file) {
+            throw new Error(`Please upload an image for ${c.color}.`);
+          }
+          const form = new FormData();
+          form.append("image", c.file);
+          const colourImage = await api("/upload", {
+            method: "POST",
+            body: form,
+          });
+          return {
+            color: c.color,
+            images: [
+              { url: colourImage.imageUrl, publicId: colourImage.publicId },
+            ],
+            sizes: product.sizes.map((s) => ({
+              size: s.size,
+              price: Number(s.price),
+            })),
+          };
+        }),
+      );
+      await api("/products/add", {
+        method: "POST",
+        body: JSON.stringify({
+          name: product.name,
+          brand: product.brand,
+          category: "clothing",
+          subCategory: product.category,
+          gender: product.gender,
+          variants,
+        }),
+      });
+    } catch (err) {
+      toast.error(err.message);
+      return;
+    } finally {
+      setIsSubmitting(false);
+    }
+
+    toast.dismiss();
+    toast.success("✨ Clothing added successfully!", {
+      duration: 3000,
+      style: AddAccessoriesPageStyles.toastStyle,
+    });
+
+    if (prevImageUrlRef.current) {
+      revokeObjectUrl(prevImageUrlRef.current);
+      prevImageUrlRef.current = null;
+    }
+
+    setProduct(createCatalogProduct());
+
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  useEffect(() => {
+    return () => {
+      if (prevImageUrlRef.current) {
+        revokeObjectUrl(prevImageUrlRef.current);
+        prevImageUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  const openFileDialog = () => {
+    if (fileInputRef.current) fileInputRef.current.click();
+  };
+
+  return (
+    <>
+      <Navbar />
+      <AdminPageBackground />
+      <Toaster
+        position="top-right"
+        containerStyle={{ top: 128 }}
+        limit={1}
+        toastOptions={{
+          style: AddAccessoriesPageStyles.toastStyle,
+        }}
+      />
+
+      <div className={addProductStyles.pageContainer}>
         <div className={addProductStyles.contentContainer}>
           {/* Header */}
           <div className={addProductStyles.headerContainer}>
@@ -19,7 +273,9 @@
             className={addProductStyles.formContainer}
           >
             {/* Image Upload Section */}
-            <div className={`${addProductStyles.sectionContainer} ${AdminRemainingStyles.shared.hidden}`}>
+            <div
+              className={`${addProductStyles.sectionContainer} ${AdminRemainingStyles.shared.hidden}`}
+            >
               <div className={addProductStyles.sectionHeader}>
                 <div className={addProductStyles.sectionIconContainer}>
                   <Upload className={addProductStyles.sectionIcon} />
@@ -58,12 +314,8 @@
                           className={addProductStyles.imagePreviewImg}
                         />
                       ) : (
-                        <div
-                          className={addProductStyles.imageUploadPlaceholder}
-                        >
-                          <Upload
-                            className={addProductStyles.placeholderIcon}
-                          />
+                        <div className={addProductStyles.imageUploadPlaceholder}>
+                          <Upload className={addProductStyles.placeholderIcon} />
                           <p className={addProductStyles.placeholderText}>
                             Tap to upload image
                           </p>
@@ -74,7 +326,6 @@
                       )}
                     </div>
 
-                    {/* Small overlay for very small screens */}
                     <div className={addProductStyles.imageUploadOverlay} />
                   </div>
                 </div>
@@ -182,7 +433,9 @@
                   <User className={addProductStyles.sectionIcon} />
                 </div>
                 <div>
-                  <h2 className={AdminRemainingStyles.addCategories.sectionTitle}>Clothing Type</h2>
+                  <h2 className={AdminRemainingStyles.addCategories.sectionTitle}>
+                    Clothing Type
+                  </h2>
                   <p className={addProductStyles.sectionSubtitle}>
                     Select gender and clothing type
                   </p>
@@ -257,7 +510,13 @@
                     <Tag className={addProductStyles.sectionIcon} />
                   </div>
                   <div>
-                    <h2 className={AdminRemainingStyles.addCategories.sectionTitleResponsive}>Colors</h2>
+                    <h2
+                      className={
+                        AdminRemainingStyles.addCategories.sectionTitleResponsive
+                      }
+                    >
+                      Colors
+                    </h2>
                   </div>
                 </div>
                 <button
@@ -270,7 +529,6 @@
                 </button>
               </div>
 
-              {/* Grid: show up to 3 color inputs per row on md+, single column on small */}
               <div className={addProductStyles.colorsGrid}>
                 {product.colors.map((colorItem, index) => (
                   <div key={index} className={addProductStyles.colorItem}>
@@ -287,7 +545,9 @@
                         className={addProductStyles.colorInput}
                         placeholder="e.g., Red, Navy, Olive"
                       />
-                      <label className={AdminRemainingStyles.addCategories.uploadLabel}>
+                      <label
+                        className={AdminRemainingStyles.addCategories.uploadLabel}
+                      >
                         <input
                           type="file"
                           accept="image/*"
@@ -301,7 +561,11 @@
                           : "Add colour image"}
                       </label>
                       {colorItem.imagePreview && (
-                        <div className={AdminRemainingStyles.addCategories.previewWrap}>
+                        <div
+                          className={
+                            AdminRemainingStyles.addCategories.previewWrap
+                          }
+                        >
                           <img
                             src={colorItem.imagePreview}
                             alt={colorItem.color || "Colour preview"}
@@ -311,9 +575,15 @@
                             type="button"
                             onClick={() => removeColorImage(index)}
                             aria-label={`Remove ${colorItem.color || "colour"} image`}
-                            className={AdminRemainingStyles.addCategories.removeImage}
+                            className={
+                              AdminRemainingStyles.addCategories.removeImage
+                            }
                           >
-                            <Trash2 className={AdminRemainingStyles.addCategories.removeIcon} />
+                            <Trash2
+                              className={
+                                AdminRemainingStyles.addCategories.removeIcon
+                              }
+                            />
                           </button>
                         </div>
                       )}
@@ -342,7 +612,11 @@
                     <Hash className={addProductStyles.sectionIcon} />
                   </div>
                   <div>
-                    <h2 className={AdminRemainingStyles.addCategories.sectionTitleResponsive}>
+                    <h2
+                      className={
+                        AdminRemainingStyles.addCategories.sectionTitleResponsive
+                      }
+                    >
                       Sizes & Pricing
                     </h2>
                   </div>
@@ -398,7 +672,11 @@
                       />
                     </div>
                     {product.sizes.length > 1 && (
-                      <div className={AdminRemainingStyles.addCategories.marginTopResponsive}>
+                      <div
+                        className={
+                          AdminRemainingStyles.addCategories.marginTopResponsive
+                        }
+                      >
                         <button
                           type="button"
                           onClick={() => removeSize(index)}
@@ -416,7 +694,11 @@
 
             {/* Submit Button */}
             <div className={addProductStyles.submitButtonContainer}>
-              <button type="submit" disabled={isSubmitting} className={addProductStyles.submitButton}>
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className={addProductStyles.submitButton}
+              >
                 <div className={addProductStyles.submitButtonOverlay} />
                 <span className={addProductStyles.submitButtonContent}>
                   <Plus className={addProductStyles.submitButtonIcon} />
@@ -427,3 +709,8 @@
           </form>
         </div>
       </div>
+    </>
+  );
+};
+
+export default AddCategoriesPage;
