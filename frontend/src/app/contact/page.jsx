@@ -5,7 +5,7 @@ import {
   Mail,
   Phone,
   ShoppingBag,
-  Instagram,
+  Camera,
   MapPin,
   Send,
   CheckCircle,
@@ -466,7 +466,7 @@ export default function ContactPage() {
                       className={contactPageStyles.contactIconContainer}
                       style={contactPageStyles.instagramIconBg}
                     >
-                      <Instagram
+                      <Camera
                         className={contactPageStyles.contactIcon}
                         style={contactPageStyles.instagramIconColor}
                       />
