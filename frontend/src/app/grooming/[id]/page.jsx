@@ -6,6 +6,7 @@ import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
 import { Search, Plus, Minus, X } from "lucide-react";
 import { usePathname } from "next/navigation";
+import { GROOMING_BY_TYPE } from "@/dummygroomingdata";
 import { api } from "@/lib/api";
 import Navbar from "@/components/Navbar";
 import { useCart } from "@/CartContext"; // <-- adjust path if needed
@@ -102,10 +103,10 @@ export default function Page() {
       .then((result) => setApiProducts(result.products || []))
       .catch(() => setApiProducts([]));
   }, [openId]);
-  const allItems = useMemo(
-    () =>
-      apiProducts.map((p) => ({
-        id: p._id,
+  const allItems = useMemo(() => {
+    if (apiProducts.length > 0) {
+      return apiProducts.map((p) => ({
+        id: p._id || p.id,
         name: p.name,
         brand: p.brand,
         gender: p.gender,
@@ -115,9 +116,11 @@ export default function Page() {
         variants: (p.variants || []).flatMap((v) =>
           (v.sizes || []).map((s) => ({ size: s.size, price: s.price })),
         ),
-      })),
-    [apiProducts],
-  );
+      }));
+    }
+
+    return flattenTypes(GROOMING_BY_TYPE);
+  }, [apiProducts]);
   const indexMap = useMemo(() => {
     const m = {};
     allItems.forEach((it, idx) => {
@@ -159,11 +162,17 @@ export default function Page() {
   const filteredByOpenId = useMemo(() => {
     if (!openId) return allItems;
 
+    const groomingAliasMap = {
+      styling: "trimmer",
+      haircare: "hairserum",
+    };
+    const resolvedOpenId = groomingAliasMap[openId.toLowerCase()] || openId;
+
     const productMatch = allItems.find((p) => String(p.id) === String(openId));
     if (productMatch) return [productMatch];
 
     const typeMatches = allItems.filter(
-      (p) => normalizeCategory(p.type) === normalizeCategory(openId),
+      (p) => normalizeCategory(p.type) === normalizeCategory(resolvedOpenId),
     );
     if (typeMatches.length > 0) return typeMatches;
 
