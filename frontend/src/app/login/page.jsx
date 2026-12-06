@@ -1,4 +1,90 @@
-  <main className={styles.page}>
+"use client";
+
+import React, { useState } from "react";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  CheckCircle,
+  Eye,
+  EyeOff,
+  Loader2,
+  Lock,
+  Mail,
+  User,
+} from "lucide-react";
+
+import Navbar from "@/components/Navbar";
+import { AuthPageStyles as styles } from "@/app/styles/dummyStyles";
+import { api, saveAuthSession } from "@/lib/api";
+
+export default function LoginPage() {
+  const router = useRouter();
+  const [signup, setSignup] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState(false);
+
+  const fields = signup
+    ? [
+        ["Full name", "text", User],
+        ["Email address", "email", Mail],
+        ["Password", "password", Lock],
+      ]
+    : [
+        ["Email address", "email", Mail],
+        ["Password", "password", Lock],
+      ];
+
+  const handleModeChange = () => {
+    setSignup((value) => !value);
+    setError("");
+    setShowPassword(false);
+  };
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setError("");
+
+    const form = new FormData(event.currentTarget);
+    const payload = {
+      name: String(form.get("name") || "").trim(),
+      email: String(form.get("email") || "").trim(),
+      password: String(form.get("password") || ""),
+    };
+
+    if (signup && !payload.name) {
+      setError("Please enter your full name.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const result = await api(signup ? "/auth/register" : "/auth/login", {
+        method: "POST",
+        body: JSON.stringify(
+          signup
+            ? payload
+            : { email: payload.email, password: payload.password },
+        ),
+      });
+
+      saveAuthSession({ user: result.user, token: result.token });
+      setToast(true);
+
+      const params = new URLSearchParams(window.location.search);
+      const redirect = params.get("redirect") || "/";
+      window.setTimeout(() => router.push(redirect), 700);
+    } catch (requestError) {
+      setError(requestError.message || "Something went wrong. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <main className={styles.page}>
       <Navbar />
       <AnimatePresence>
         {toast && (
@@ -176,3 +262,5 @@
         </motion.div>
       </section>
     </main>
+  );
+}
