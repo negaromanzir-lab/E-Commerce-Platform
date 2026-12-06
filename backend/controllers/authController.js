@@ -1,3 +1,128 @@
+import {
+  comparePassword,
+  createUser,
+  findUserByEmail,
+  resetUserPassword,
+  setResetOtp,
+  toPublicUser,
+} from "../models/User.js";
+import { signToken } from "../middleware/auth.js";
+import { generateOTP, otpExpiry } from "../utils/otp.js";
+import { sendVerificationOTP } from "../utils/email.js";
+
+// ======================= Register =======================
+
+export const register = async (req, res) => {
+  try {
+    const name = String(req.body.name || "").trim();
+    const email = String(req.body.email || "").trim().toLowerCase();
+    const password = String(req.body.password || "");
+
+    if (!name || !email || !password) {
+      return res.status(400).json({
+        success: false,
+        message: "Name, email and password are required.",
+      });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be at least 6 characters long.",
+      });
+    }
+
+    const existing = await findUserByEmail(email);
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        message: "An account with this email already exists.",
+      });
+    }
+
+    const user = await createUser({ name, email, password });
+    const publicUser = toPublicUser(user);
+    const token = signToken(publicUser);
+
+    return res.status(201).json({
+      success: true,
+      message: "Account created successfully.",
+      user: publicUser,
+      token,
+    });
+  } catch (error) {
+    console.log("Register Error:", error);
+    if (error.code === "23505") {
+      return res.status(409).json({
+        success: false,
+        message: "An account with this email already exists.",
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      message: "Internal Server Error",
+    });
+  }
+};
+
+// ======================= Login =======================
+
+export const login = async (req, res) => {
+  try {
+    const email = String(req.body.email || "").trim().toLowerCase();
+    const password = String(req.body.password || "");
+
+    if (!email || !password) {
+      return res.status(400).json({
+        success: false,
+        message: "Email and password are required.",
+      });
+    }
+
+    const user = await findUserByEmail(email, { withPassword: true });
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid email or password.",
+      });
+    }
+
+    const valid = await comparePassword(user, password);
+    if (!valid) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid email or password.",
+      });
+    }
+
+    const publicUser = toPublicUser(user);
+    const token = signToken(publicUser);
+
+    return res.status(200).json({
+      success: true,
+      message: "Logged in successfully.",
+      user: publicUser,
+      token,
+    });
+  } catch (error) {
+    console.log("Login Error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal Server Error",
+    });
+  }
+};
+
+// ======================= Current User =======================
+
+export const getCurrentUser = async (req, res) => {
+  if (!req.user) {
+    return res
+      .status(401)
+      .json({ success: false, message: "Not authorized." });
+  }
+  return res.status(200).json({ success: true, user: req.user });
+};
 
 // ======================= Forgot Password =======================
 
@@ -5,7 +130,6 @@ export const forgotPassword = async (req, res) => {
   try {
     const email = req.body.email?.trim().toLowerCase();
 
-    // Check Email
     if (!email) {
       return res.status(400).json({
         success: false,
@@ -13,8 +137,7 @@ export const forgotPassword = async (req, res) => {
       });
     }
 
-    // Find User
-    const user = await User.findOne({ email }).select("+password");
+    const user = await findUserByEmail(email);
     if (!user) {
       return res.status(404).json({
         success: false,
@@ -22,19 +145,8 @@ export const forgotPassword = async (req, res) => {
       });
     }
 
-    // Generate OTP
     const otp = generateOTP();
-
-    // OTP Expiry
-    const otpExpire = new Date(Date.now() + 5 * 60 * 1000);
-
-    // Save OTP
-    user.resetOtp = otp;
-    user.resetOtpExpire = otpExpire;
-
-    await user.save();
-
-    // Send OTP Email
+    await setResetOtp(user.id, otp, otpExpiry(5));
     await sendVerificationOTP(email, user.name, otp);
 
     return res.status(200).json({
@@ -66,8 +178,14 @@ export const resetPassword = async (req, res) => {
       });
     }
 
-    const user = await User.findOne({ email }).select("+password");
+    if (newPassword.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be at least 6 characters long.",
+      });
+    }
 
+    const user = await findUserByEmail(email);
     if (!user) {
       return res.status(404).json({
         success: false,
@@ -75,27 +193,21 @@ export const resetPassword = async (req, res) => {
       });
     }
 
-    if (user.resetOtp !== otp) {
+    if (String(user.reset_otp || "") !== otp) {
       return res.status(400).json({
         success: false,
         message: "Invalid OTP.",
       });
     }
 
-    if (!user.resetOtpExpire || user.resetOtpExpire < new Date()) {
+    if (!user.reset_otp_expire || new Date(user.reset_otp_expire) < new Date()) {
       return res.status(400).json({
         success: false,
         message: "OTP has expired.",
       });
     }
 
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
-
-    user.password = hashedPassword;
-    user.resetOtp = "";
-    user.resetOtpExpire = null;
-
-    await user.save();
+    await resetUserPassword(user.id, newPassword);
 
     return res.status(200).json({
       success: true,
