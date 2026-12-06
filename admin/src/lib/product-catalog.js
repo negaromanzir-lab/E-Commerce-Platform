@@ -226,6 +226,53 @@ export function getColorName(color) {
   ).trim();
 }
 
+export function getColorOptions(product, withFallback = false) {
+  if (!product) return [];
+
+  const list = Array.isArray(product.colors) ? product.colors : [];
+  if (list.length > 0) {
+    return list
+      .map((entry) => {
+        if (typeof entry === "string") {
+          return { color: entry.trim(), image: "" };
+        }
+        return {
+          ...entry,
+          color: getColorName(entry),
+          image:
+            entry.image ||
+            entry.imagePreview ||
+            entry.src ||
+            entry.url ||
+            entry.images?.[0]?.url ||
+            "",
+        };
+      })
+      .filter((entry) => entry.color || entry.image);
+  }
+
+  if (Array.isArray(product.variants) && product.variants.length > 0) {
+    return product.variants
+      .map((variant) => ({
+        color: getColorName(variant),
+        image: variant?.images?.[0]?.url || "",
+      }))
+      .filter((entry) => entry.color || entry.image);
+  }
+
+  if (withFallback) {
+    return [
+      {
+        color: "",
+        image:
+          product.image || product.imageUrl || product.src || product.img || "",
+      },
+    ];
+  }
+
+  return [];
+}
+
 export function getColorImage(product, colorName, caseInsensitive = false) {
   if (!product) return "";
 
