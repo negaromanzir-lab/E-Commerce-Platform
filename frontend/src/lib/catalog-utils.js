@@ -105,12 +105,12 @@ export function getColorImage(product, colorName, caseInsensitive = false) {
 }
 
 export function getProductBrand(product) {
-  if (!product) return "SWAP";
+  if (!product) return "NagoMD";
   return (
     product.brand ||
     product.brandName ||
     product.brand_name ||
-    "SWAP"
+    "NagoMD"
   );
 }
 
