@@ -90,13 +90,26 @@ export default function ClothingPage() {
   const [selectedSizesMap, setSelectedSizesMap] = useState({});
   const [selectedColorsMap, setSelectedColorsMap] = useState({});
   const [apiProducts, setApiProducts] = useState([]);
+  const [apiLoaded, setApiLoaded] = useState(false);
   useEffect(() => {
+    let active = true;
     api(`/products/category/clothing/${encodeURIComponent(clothingKey)}`)
-      .then((r) => setApiProducts(r.products || []))
-      .catch(() => setApiProducts([]));
+      .then((r) => {
+        if (!active) return;
+        setApiProducts(r.products || []);
+        setApiLoaded(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setApiProducts([]);
+        setApiLoaded(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [clothingKey]);
   const rawByGender = useMemo(() => {
-    if (apiProducts.length > 0) {
+    if (apiLoaded) {
       return apiProducts.reduce(
         (groups, p) => {
           const item = {
@@ -132,7 +145,7 @@ export default function ClothingPage() {
       men: Array.isArray(fallback.men) ? fallback.men : [],
       women: Array.isArray(fallback.women) ? fallback.women : [],
     };
-  }, [apiProducts, clothingKey]);
+  }, [apiLoaded, apiProducts, clothingKey]);
 
   const { addToCart, getItemQuantity, setItemQuantity, removeFromCart } =
     useCart();
