@@ -81,6 +81,8 @@ Eccomers-Platform/
 
    ```bash
    npm start
+   # or with auto-reload during development:
+   npm run dev
    ```
 
    - Health check: `GET http://localhost:5000/api/health`

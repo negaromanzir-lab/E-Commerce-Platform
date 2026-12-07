@@ -553,7 +553,7 @@ export default function DashboardPage() {
               Dashboard Overview
             </h1>
             <p className={dashboardStyles.headerSubtitle}>
-              Welcome back! Here's what's happening with your store today.
+              Welcome back! Here&apos;s what&apos;s happening with your store today.
             </p>
           </div>
 
@@ -577,6 +577,7 @@ export default function DashboardPage() {
             })}
           </div>
         </div>
+      </div>
 
         {/* Latest Orders Section */}
         <div className={dashboardStyles.ordersContainer}>
