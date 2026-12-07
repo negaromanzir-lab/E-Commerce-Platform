@@ -74,10 +74,19 @@ function makeKey(id, volumeLabel) {
 }
 
 function normalizeCategory(value = "") {
-  return String(value)
+  const normalized = String(value)
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "")
     .replace(/s$/, "");
+
+  const aliases = {
+    trimmerpro: "trimmer",
+    styling: "trimmer",
+    premiumcologne: "cologne",
+    haircare: "hairserum",
+  };
+
+  return aliases[normalized] || normalized;
 }
 
 function getGroomingBrand(product) {
@@ -94,17 +103,27 @@ export default function Page() {
   const openId = pathname?.split("/").filter(Boolean).pop() || null;
 
   const [apiProducts, setApiProducts] = useState([]);
+  const [apiLoaded, setApiLoaded] = useState(false);
   useEffect(() => {
-    if (!openId) {
-      setApiProducts([]);
-      return;
-    }
+    if (!openId) return;
+    let active = true;
     api(`/products/category/grooming/${encodeURIComponent(openId)}`)
-      .then((result) => setApiProducts(result.products || []))
-      .catch(() => setApiProducts([]));
+      .then((result) => {
+        if (!active) return;
+        setApiProducts(result.products || []);
+        setApiLoaded(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setApiProducts([]);
+        setApiLoaded(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [openId]);
   const allItems = useMemo(() => {
-    if (apiProducts.length > 0) {
+    if (apiLoaded) {
       return apiProducts.map((p) => ({
         id: p._id || p.id,
         name: p.name,
@@ -113,14 +132,21 @@ export default function Page() {
         type: p.subCategory,
         category: p.subCategory,
         src: p.variants?.[0]?.images?.[0]?.url || "",
-        variants: (p.variants || []).flatMap((v) =>
-          (v.sizes || []).map((s) => ({ size: s.size, price: s.price })),
+        variants: Array.from(
+          new Map(
+            (p.variants || []).flatMap((v) =>
+              (v.sizes || []).map((s) => [
+                s.size,
+                { size: s.size, price: s.price },
+              ]),
+            ),
+          ).values(),
         ),
       }));
     }
 
     return flattenTypes(GROOMING_BY_TYPE);
-  }, [apiProducts]);
+  }, [apiLoaded, apiProducts]);
   const indexMap = useMemo(() => {
     const m = {};
     allItems.forEach((it, idx) => {
