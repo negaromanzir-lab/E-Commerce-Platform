@@ -8,15 +8,15 @@ import {
   getSingleOrder,
   updateOrderStatus,
 } from "../controllers/orderController.js";
-import { optionalAuth, protect } from "../middleware/auth.js";
+import { adminOnly, protect } from "../middleware/auth.js";
 
 const router = Router();
 
-router.post("/create", optionalAuth, createOrder);
-router.get("/my-orders", optionalAuth, getMyOrders);
-router.get("/", getOrders);
-router.put("/status/:id", updateOrderStatus);
-router.delete("/:id", deleteOrder);
-router.get("/:id", optionalAuth, getSingleOrder);
+router.post("/create", protect, createOrder);
+router.get("/my-orders", protect, getMyOrders);
+router.get("/", protect, adminOnly, getOrders);
+router.put("/status/:id", protect, adminOnly, updateOrderStatus);
+router.delete("/:id", protect, adminOnly, deleteOrder);
+router.get("/:id", protect, getSingleOrder);
 
 export default router;
