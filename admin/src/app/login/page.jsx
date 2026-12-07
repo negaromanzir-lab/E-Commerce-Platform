@@ -1,18 +1,36 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
 
 import { AdminLoginStyles as styles } from "@/app/styles/dummyStyles";
-import { api, saveAuthSession } from "@/lib/api";
+import { api, clearAuthSession, saveAuthSession } from "@/lib/api";
 
 export default function AdminLoginPage() {
   const router = useRouter();
-  const [signup, setSignup] = useState(false);
+  const [hasAdmin, setHasAdmin] = useState(true);
+  const [setupMode, setSetupMode] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    api("/auth/admin-status")
+      .then((result) => {
+        if (!active) return;
+        const exists = Boolean(result?.hasAdmin);
+        setHasAdmin(exists);
+        setSetupMode(!exists);
+      })
+      .catch(() => {
+        // Keep sign-in mode if status check fails.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -23,22 +41,31 @@ export default function AdminLoginPage() {
     const email = String(form.get("email") || "").trim();
     const password = String(form.get("password") || "");
 
-    if (signup && !name) {
+    if (setupMode && !name) {
       setError("Please enter your full name.");
       return;
     }
 
     setLoading(true);
     try {
-      const result = await api(signup ? "/auth/register" : "/auth/login", {
-        method: "POST",
-        body: JSON.stringify(
-          signup ? { name, email, password } : { email, password },
-        ),
-      });
+      const result = await api(
+        setupMode ? "/auth/admin-setup" : "/auth/admin-login",
+        {
+          method: "POST",
+          body: JSON.stringify(
+            setupMode ? { name, email, password } : { email, password },
+          ),
+        },
+      );
+
+      if (result?.user?.role !== "admin") {
+        clearAuthSession();
+        setError("Admin access required.");
+        return;
+      }
 
       saveAuthSession({ user: result.user, token: result.token });
-      router.push("/");
+      router.replace("/");
     } catch (requestError) {
       setError(
         requestError.message || "Unable to sign in. Please try again.",
@@ -53,26 +80,26 @@ export default function AdminLoginPage() {
       <section className={styles.section}>
         <div className={styles.content}>
           <div className={styles.brandRow}>
-            <span className={styles.brand}>SWAP ADMIN</span>
+            <span className={styles.brand}>NagoMD ADMIN</span>
             <span className={styles.brandIcon}>
               <ShieldCheck size={20} />
             </span>
           </div>
 
           <p className={styles.eyebrow}>
-            {signup ? "CREATE ACCESS" : "ADMIN PORTAL"}
+            {setupMode ? "INITIAL ADMIN SETUP" : "ADMIN PORTAL"}
           </p>
           <h1 className={styles.title}>
-            {signup ? "Create account" : "Sign in"}
+            {setupMode ? "Create admin account" : "Sign in"}
           </h1>
           <p className={styles.description}>
-            {signup
-              ? "Register an account to manage products and store orders."
-              : "Sign in to manage catalog items, bookings, and inventory."}
+            {setupMode
+              ? "No admin account exists yet. Create the primary administrator account."
+              : "Sign in with an admin account to manage products, bookings, and inventory."}
           </p>
 
           <form onSubmit={handleSubmit} className={styles.form}>
-            {signup && (
+            {setupMode && (
               <label className={styles.label}>
                 <span>Full name</span>
                 <input
@@ -91,7 +118,7 @@ export default function AdminLoginPage() {
               <input
                 name="email"
                 type="email"
-                placeholder="admin@swap.local"
+                placeholder="admin@nagomd.local"
                 autoComplete="email"
                 className={styles.input}
                 required
@@ -104,7 +131,7 @@ export default function AdminLoginPage() {
                 name="password"
                 type={showPassword ? "text" : "password"}
                 placeholder="Password"
-                autoComplete={signup ? "new-password" : "current-password"}
+                autoComplete={setupMode ? "new-password" : "current-password"}
                 className={styles.passwordInput}
                 required
               />
@@ -127,8 +154,8 @@ export default function AdminLoginPage() {
                 <>
                   <Loader2 size={17} className={styles.spinner} /> Please wait...
                 </>
-              ) : signup ? (
-                "Create account"
+              ) : setupMode ? (
+                "Create admin account"
               ) : (
                 "Sign in"
               )}
@@ -141,19 +168,29 @@ export default function AdminLoginPage() {
             </p>
           )}
 
-          <p className={styles.footer}>
-            {signup ? "Already have an account?" : "Need an account?"}{" "}
-            <button
-              type="button"
-              onClick={() => {
-                setSignup((prev) => !prev);
-                setError("");
-              }}
-              className="text-bone underline underline-offset-4 hover:text-brass"
-            >
-              {signup ? "Sign in" : "Create account"}
-            </button>
-          </p>
+          {!hasAdmin ? (
+            <p className={styles.footer}>
+              {setupMode ? "Already have an admin account?" : "First time setup?"}{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  setSetupMode((prev) => !prev);
+                  setError("");
+                }}
+                className="text-bone underline underline-offset-4 hover:text-brass"
+              >
+                {setupMode ? "Sign in" : "Create admin account"}
+              </button>
+            </p>
+          ) : (
+            <p className={styles.footer}>
+              Need to grant admin access? Run{" "}
+              <code className="text-bone">
+                npm run create-admin -- email@domain
+              </code>{" "}
+              in <code className="text-bone">backend/</code>.
+            </p>
+          )}
         </div>
       </section>
     </main>
