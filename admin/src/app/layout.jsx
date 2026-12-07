@@ -1,16 +1,17 @@
 import "./globals.css";
 
-// Minimal root layout
+import AdminAuthGuard from "@/components/AdminAuthGuard";
+
 export const metadata = {
-  title: "SWAP Admin - Fashion E-commerce",
-  description: "Admin panel for managing the SWAP fashion store",
+  title: "NagoMD Admin - Fashion E-commerce",
+  description: "Admin panel for managing the NagoMD fashion store",
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <body className="min-h-screen antialiased">
-        {children}
+        <AdminAuthGuard>{children}</AdminAuthGuard>
       </body>
     </html>
   );
