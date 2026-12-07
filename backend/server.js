@@ -7,6 +7,7 @@ import cors from "cors";
 import express from "express";
 
 import { initDb } from "./config/db.js";
+import { seedInitialProducts } from "./utils/seedProducts.js";
 import authRoutes from "./routes/authRoutes.js";
 import cartRoutes from "./routes/cartRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
@@ -29,9 +30,14 @@ app.use(express.urlencoded({ extended: true }));
 
 // Locally stored uploads (used when Cloudinary is not configured).
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
+// Built-in storefront catalog images so admin and seeded products share assets.
+app.use(
+  "/catalog-assets",
+  express.static(path.join(__dirname, "..", "frontend", "public")),
+);
 
 app.get("/", (_req, res) => {
-  res.json({ success: true, message: "SWAP API is running." });
+  res.json({ success: true, message: "NagoMD API is running." });
 });
 
 app.get("/api/health", (_req, res) => {
@@ -64,6 +70,10 @@ app.use((error, _req, res, _next) => {
 async function start() {
   try {
     await initDb();
+    const seedResult = await seedInitialProducts();
+    if (seedResult.seeded) {
+      console.log(`Seeded ${seedResult.insertedCount} initial products.`);
+    }
     console.log("PostgreSQL connected and schema is ready.");
   } catch (error) {
     console.error("Could not initialise the PostgreSQL database:", error);
@@ -72,7 +82,7 @@ async function start() {
   }
 
   app.listen(PORT, () => {
-    console.log(`SWAP API listening on http://localhost:${PORT}`);
+    console.log(`NagoMD API listening on http://localhost:${PORT}`);
   });
 }
 
