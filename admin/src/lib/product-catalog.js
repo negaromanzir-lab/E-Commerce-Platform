@@ -1,4 +1,16 @@
-function normalizeSubCategory(value) {
+import { API_BASE_URL } from "@/lib/api";
+
+export function resolveCatalogImageUrl(url) {
+  const value = String(url ?? "").trim();
+  if (!value) return "";
+  if (value.startsWith("data:") || value.startsWith("blob:")) return value;
+  if (/^https?:\/\//i.test(value)) return value;
+  if (value.startsWith("/uploads/")) return `${API_BASE_URL}${value}`;
+  if (value.startsWith("/")) return `${API_BASE_URL}/catalog-assets${value}`;
+  return value;
+}
+
+export function normalizeSubCategory(value) {
   const normalized = String(value ?? "")
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "")
@@ -14,45 +26,18 @@ function normalizeSubCategory(value) {
     chainnecklace: "necklace",
     necklaces: "necklace",
     sunglasses: "goggles",
+    goggle: "goggles",
     ties: "tieset",
     tiesandscarves: "tieset",
     tie: "tieset",
     handbag: "handbag",
+    trimmerpro: "trimmer",
+    styling: "trimmer",
+    premiumcologne: "cologne",
+    haircare: "hairserum",
   };
 
   return aliases[normalized] || normalized;
-}
-
-function normalizeVariants(value) {
-  if (!Array.isArray(value)) return [];
-
-  return value
-    .map((variant) => {
-      const images = Array.isArray(variant?.images)
-        ? variant.images
-            .map((image) => ({
-              url: String(image?.url ?? "").trim(),
-              publicId: String(image?.publicId ?? "").trim(),
-            }))
-            .filter((image) => image.url)
-        : [];
-
-      const sizes = Array.isArray(variant?.sizes)
-        ? variant.sizes
-            .map((size) => ({
-              size: String(size?.size ?? "").trim(),
-              price: Number(size?.price ?? 0),
-            }))
-            .filter((size) => size.size && Number.isFinite(size.price))
-        : [];
-
-      return {
-        color: String(variant?.color ?? "").trim(),
-        images,
-        sizes,
-      };
-    })
-    .filter((variant) => variant.color || variant.images.length || variant.sizes.length);
 }
 
 export function createId(prefix) {
@@ -62,106 +47,113 @@ export function createId(prefix) {
 export function toCatalogProduct(apiProduct) {
   if (!apiProduct) return null;
 
+  const variants = Array.isArray(apiProduct.variants) ? apiProduct.variants : [];
+  const sizeMap = new Map();
+  variants.forEach((variant) => {
+    (variant.sizes || []).forEach((size) => {
+      const label = String(size?.size ?? "").trim();
+      if (label && !sizeMap.has(label)) {
+        sizeMap.set(label, {
+          id: createId("s"),
+          size: label,
+          price: Number(size?.price ?? 0),
+        });
+      }
+    });
+  });
+
+  const uniqueSizes = Array.from(sizeMap.values());
+
   return {
-    id: apiProduct.id,
+    id: apiProduct.id || apiProduct._id,
     name: apiProduct.name,
     brand: apiProduct.brand,
-    group: apiProduct.category,
-    category: apiProduct.subCategory || apiProduct.sub_category || apiProduct.category || "",
-    gender: apiProduct.gender,
-    image: apiProduct.variants?.[0]?.images?.[0]?.url || "",
-    colors: (apiProduct.variants || []).map((variant) => ({
+    group: String(apiProduct.category || "").toLowerCase(),
+    category:
+      apiProduct.subCategory ||
+      apiProduct.sub_category ||
+      apiProduct.category ||
+      "",
+    gender: String(apiProduct.gender || "").toLowerCase(),
+    image: resolveCatalogImageUrl(variants[0]?.images?.[0]?.url || ""),
+    colors: variants.map((variant) => ({
       color: getColorName(variant),
-      image: variant?.images?.[0]?.url || "",
+      image: resolveCatalogImageUrl(variant?.images?.[0]?.url || ""),
+      publicId: variant?.images?.[0]?.publicId || "",
     })),
-    sizes: (apiProduct.variants || []).flatMap((variant) =>
-      (variant.sizes || []).map((size) => ({
-        id: createId("s"),
-        size: size.size,
-        price: size.price,
-      })),
-    ),
-    volumes: apiProduct.category === "grooming"
-      ? (apiProduct.variants || []).flatMap((variant) =>
-          variant.sizes?.map((size) => ({
+    sizes: uniqueSizes,
+    volumes:
+      String(apiProduct.category || "").toLowerCase() === "grooming"
+        ? uniqueSizes.map((s) => ({
             id: createId("v"),
-            label: size.size,
-            price: size.price,
-          })),
-        )
-      : [],
+            label: s.size,
+            price: s.price,
+          }))
+        : [],
   };
 }
 
 export function filterCatalogProducts(products, { group, type, gender, query }) {
   let results = products || [];
 
-  if (query) {
+  if (query && String(query).trim()) {
     const q = String(query).trim().toLowerCase();
     results = results.filter(
       (p) =>
         String(p.name || "").toLowerCase().includes(q) ||
-        String(p.brand || "").toLowerCase().includes(q),
+        String(p.brand || "").toLowerCase().includes(q) ||
+        String(p.category || "").toLowerCase().includes(q),
     );
   }
 
-  if (group) {
-    results = results.filter((p) => String(p.group || "").toLowerCase() === String(group).toLowerCase());
+  if (group && String(group).toLowerCase() !== "all") {
+    results = results.filter(
+      (p) =>
+        String(p.group || "").toLowerCase() === String(group).toLowerCase(),
+    );
   }
 
-  if (type) {
+  if (type && String(type).toLowerCase() !== "all") {
     results = results.filter((p) => {
-      const normalizedType = normalizeSubCategory(p.category || p.subCategory || "");
+      const normalizedType = normalizeSubCategory(
+        p.category || p.subCategory || "",
+      );
       const normalizedInput = normalizeSubCategory(type);
       return normalizedType === normalizedInput;
     });
   }
 
-  if (gender) {
-    results = results.filter((p) => String(p.gender || "").toLowerCase() === String(gender).toLowerCase());
+  if (gender && String(gender).toLowerCase() !== "all") {
+    results = results.filter(
+      (p) =>
+        String(p.gender || "").toLowerCase() === String(gender).toLowerCase(),
+    );
   }
 
   return results;
 }
 
 export function getAvailableTypeOptions(products, group) {
-  if (!products || !products.length) return [];
+  const options = [{ value: "all", label: "All Types" }];
+  if (!products || !products.length) return options;
 
-  const groups = new Map();
+  const targetGroup = String(group || "all").toLowerCase();
+  const seen = new Map();
+
   products.forEach((p) => {
-    const g = String(p.group || "").toLowerCase();
-    if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push(p);
+    const pGroup = String(p.group || "").toLowerCase();
+    if (targetGroup !== "all" && pGroup !== targetGroup) return;
+
+    const raw = String(p.category || p.subCategory || "").trim();
+    if (!raw) return;
+    const key = normalizeSubCategory(raw);
+    if (!seen.has(key)) {
+      const label = raw.replace(/\b\w/g, (ch) => ch.toUpperCase());
+      seen.set(key, { value: raw, label });
+    }
   });
 
-  const entries = groups.get(group.toLowerCase()) || [];
-
-  const colorOptions = new Set();
-  const sizeOptions = new Set();
-
-  entries.forEach((p) => {
-    const variants = p.variants || [];
-    variants.forEach((v) => {
-      if (v.color) colorOptions.add(v.color);
-      (v.sizes || []).forEach((s) => sizeOptions.add(s.size));
-    });
-  });
-
-  // Get the canonical categories for this group
-  const canonicalCategories = new Set();
-  entries.forEach((p) => {
-    if (p.category) canonicalCategories.add(String(p.category).toLowerCase());
-  });
-
-  const availableGroups = [];
-  colorOptions.forEach((c) => {
-    availableGroups.push({ value: c, label: String(c).replace(/\w\u002e*/g, (m) => m[0].toUpperCase() + m.substring(1).toLowerCase()) });
-  });
-  sizeOptions.forEach((s) => {
-    availableGroups.push({ value: s, label: String(s) });
-  });
-
-  return availableGroups;
+  return [...options, ...Array.from(seen.values())];
 }
 
 export function getTypeOptionsForGroup(group) {
@@ -171,24 +163,24 @@ export function getTypeOptionsForGroup(group) {
 
   const categoryLabels = {
     accessories: [
-      { value: "belt", label: "Belt" },
-      { value: "sock", label: "Socks" },
-      { value: "cap", label: "Cap" },
-      { value: "perfume", label: "Perfume" },
-      { value: "handbag", label: "Handbags" },
-      { value: "necklace", label: "Necklace" },
-      { value: "goggles", label: "Goggles" },
-      { value: "tieset", label: "Tie Set" },
+      { value: "Belt", label: "Belt" },
+      { value: "Socks", label: "Socks" },
+      { value: "Cap", label: "Cap" },
+      { value: "Perfume", label: "Perfume" },
+      { value: "Handbags", label: "Handbags" },
+      { value: "Chain Necklace", label: "Chain Necklace" },
+      { value: "Goggles", label: "Goggles" },
+      { value: "Tie Set", label: "Tie Set" },
     ],
     grooming: [
-      { value: "face wash", label: "Face Wash" },
-      { value: "trimmer", label: "Trimmer Pro" },
-      { value: "hair wax", label: "Hair Wax" },
-      { value: "cologne", label: "Premium Cologne" },
-      { value: "hair serum", label: "Hair Serum" },
-      { value: "body lotion", label: "Body Lotion" },
-      { value: "vitamin c serum", label: "Vitamin C Serum" },
-      { value: "night cream", label: "Night Cream" },
+      { value: "Face Wash", label: "Face Wash" },
+      { value: "Trimmer Pro", label: "Trimmer Pro" },
+      { value: "Hair Wax", label: "Hair Wax" },
+      { value: "Premium Cologne", label: "Premium Cologne" },
+      { value: "Hair Serum", label: "Hair Serum" },
+      { value: "Body Lotion", label: "Body Lotion" },
+      { value: "Vitamin C Serum", label: "Vitamin C Serum" },
+      { value: "Night Cream", label: "Night Cream" },
     ],
     clothing: [
       { value: "shirts", label: "Shirts" },
@@ -196,14 +188,13 @@ export function getTypeOptionsForGroup(group) {
       { value: "jeans", label: "Jeans" },
       { value: "jackets", label: "Jackets" },
       { value: "shoes", label: "Shoes" },
+      { value: "backpacks", label: "Backpacks" },
+      { value: "shorts", label: "Shorts" },
+      { value: "joggers", label: "Joggers" },
     ],
   };
 
-  const cats = categoryLabels[normalizedGroup];
-  if (cats) return cats;
-
-  // Fallback: scan products
-  return [];
+  return categoryLabels[normalizedGroup] || [];
 }
 
 export function getProductGroupLabel(group) {
@@ -215,7 +206,12 @@ export function getProductGroupLabel(group) {
     accessories: "Accessories",
   };
 
-  return labels[String(group).toLowerCase()] || String(group).replace(/\w\u002e*/g, (m) => m[0].toUpperCase() + m.substring(1).toLowerCase());
+  return (
+    labels[String(group).toLowerCase()] ||
+    String(group).replace(/\w\u002e*/g, (m) =>
+      m[0].toUpperCase() + m.substring(1).toLowerCase(),
+    )
+  );
 }
 
 export function getColorName(color) {
@@ -239,13 +235,14 @@ export function getColorOptions(product, withFallback = false) {
         return {
           ...entry,
           color: getColorName(entry),
-          image:
+          image: resolveCatalogImageUrl(
             entry.image ||
-            entry.imagePreview ||
-            entry.src ||
-            entry.url ||
-            entry.images?.[0]?.url ||
-            "",
+              entry.imagePreview ||
+              entry.src ||
+              entry.url ||
+              entry.images?.[0]?.url ||
+              "",
+          ),
         };
       })
       .filter((entry) => entry.color || entry.image);
@@ -255,7 +252,7 @@ export function getColorOptions(product, withFallback = false) {
     return product.variants
       .map((variant) => ({
         color: getColorName(variant),
-        image: variant?.images?.[0]?.url || "",
+        image: resolveCatalogImageUrl(variant?.images?.[0]?.url || ""),
       }))
       .filter((entry) => entry.color || entry.image);
   }
@@ -264,8 +261,9 @@ export function getColorOptions(product, withFallback = false) {
     return [
       {
         color: "",
-        image:
+        image: resolveCatalogImageUrl(
           product.image || product.imageUrl || product.src || product.img || "",
+        ),
       },
     ];
   }
@@ -283,9 +281,7 @@ export function getColorImage(product, colorName, caseInsensitive = false) {
   const wanted = normalize(target);
   const options = getColorOptions(product);
 
-  const match = options.find(
-    (entry) => normalize(entry.color) === wanted,
-  );
+  const match = options.find((entry) => normalize(entry.color) === wanted);
   if (match) return match.image || "";
 
   if (Array.isArray(product.variants)) {
@@ -293,20 +289,22 @@ export function getColorImage(product, colorName, caseInsensitive = false) {
       product.variants.find(
         (entry) => normalize(getColorName(entry)) === wanted,
       ) || (target ? null : product.variants[0]);
-    if (variant) return variant?.images?.[0]?.url || "";
+    if (variant) {
+      return resolveCatalogImageUrl(variant?.images?.[0]?.url || "");
+    }
   }
 
-  return (
-    product.image || product.imageUrl || product.src || product.img || ""
+  return resolveCatalogImageUrl(
+    product.image || product.imageUrl || product.src || product.img || "",
   );
 }
 
 export function getProductBrand(product) {
-  if (!product) return "SWAP";
+  if (!product) return "NagoMD";
   return (
     product.brand ||
     product.brandName ||
     product.brand_name ||
-    "SWAP"
+    "NagoMD"
   );
 }
