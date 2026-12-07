@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { Menu } from "lucide-react";
 
 import { adminNavItems } from "@/dummyData";
-import { clearAuthSession } from "@/lib/api";
+import { clearAuthSession, isAdminAuthenticated } from "@/lib/api";
 
 function getNavbarClass(isActive) {
   return `
@@ -36,8 +36,7 @@ export default function Navbar() {
   const router = useRouter();
 
   useEffect(() => {
-    const syncAuth = () =>
-      setIsLoggedIn(localStorage.getItem("fashionLoggedIn") === "true");
+    const syncAuth = () => setIsLoggedIn(isAdminAuthenticated());
     syncAuth();
     window.addEventListener("storage", syncAuth);
     window.addEventListener("fashion-auth", syncAuth);
@@ -67,7 +66,7 @@ export default function Navbar() {
           href="/"
           className="flex min-h-11 shrink-0 items-center gap-2 sm:gap-3"
         >
-          <span className="text-2xl font-bold text-bone">SWAP</span>
+          <span className="text-2xl font-bold text-bone">NagoMD</span>
         </Link>
 
         {/* Desktop Menu */}
@@ -127,7 +126,7 @@ export default function Navbar() {
         >
           <div className="mx-auto flex min-h-full max-w-xl flex-col gap-2">
             <div className="mb-6 flex min-h-12 items-center justify-between border-b border-hairline pb-4">
-              <h1 className="font-display text-2xl">SWAP</h1>
+              <h1 className="font-display text-2xl">NagoMD</h1>
             </div>
 
             <nav className="mx-auto flex min-h-full max-w-xl flex-col gap-2">
