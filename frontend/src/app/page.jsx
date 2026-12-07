@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, ChevronRight, Mail } from "lucide-react";
 
+import { api } from "@/lib/api";
 import bannerSlides from "@/dummybannerdata";
 import { clothingItems } from "@/dummycategorieshome";
 import { items as accessoryItems } from "@/dummyaccessorieshome";
@@ -21,11 +22,81 @@ import {
   TrendingNowStyles,
 } from "@/app/styles/dummyStyles";
 
+function getProductHref(product) {
+  const category = String(product?.category || "").toLowerCase();
+  const sub = String(product?.subCategory || "").trim().toLowerCase();
+
+  if (category === "clothing") {
+    return `/clothing/${encodeURIComponent(sub || "shirts")}`;
+  }
+
+  if (category === "accessories") {
+    const map = {
+      belt: "belt",
+      belts: "belt",
+      socks: "socks",
+      "cotton socks": "socks",
+      cap: "cap",
+      "dad cap": "cap",
+      perfume: "perfume",
+      "eau de parfum": "perfume",
+      handbags: "handbags",
+      "chain necklace": "necklace",
+      necklace: "necklace",
+      goggles: "goggles",
+      "tie set": "tie-set",
+      "tie-set": "tie-set",
+    };
+    return `/accessories/${encodeURIComponent(map[sub] || sub || "belt")}`;
+  }
+
+  if (category === "grooming") {
+    const map = {
+      "face wash": "facewash",
+      facewash: "facewash",
+      "trimmer pro": "trimmer",
+      trimmer: "trimmer",
+      "hair wax": "hairwax",
+      hairwax: "hairwax",
+      "premium cologne": "cologne",
+      cologne: "cologne",
+      "hair serum": "hairserum",
+      hairserum: "hairserum",
+      "body lotion": "bodylotion",
+      bodylotion: "bodylotion",
+      "vitamin c serum": "vitamincserum",
+      vitamincserum: "vitamincserum",
+      "night cream": "nightcream",
+      nightcream: "nightcream",
+    };
+    return `/grooming/${encodeURIComponent(map[sub] || sub.replace(/\s+/g, "") || "facewash")}`;
+  }
+
+  return "/clothing/shirts";
+}
+
 export default function HomePage() {
   const [slideIndex, setSlideIndex] = useState(0);
   const [showAllClothing, setShowAllClothing] = useState(true);
   const [newsletterEmail, setNewsletterEmail] = useState("");
   const [subscribed, setSubscribed] = useState(false);
+  const [liveProducts, setLiveProducts] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    api("/products")
+      .then((res) => {
+        if (!active) return;
+        setLiveProducts(Array.isArray(res?.products) ? res.products.slice(0, 8) : []);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLiveProducts([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const currentSlide = bannerSlides[slideIndex] || bannerSlides[0];
   const titleWords = String(currentSlide.title || "").split(" ");
@@ -215,6 +286,44 @@ export default function HomePage() {
           </div>
         </section>
 
+        {/* Live Catalog Arrivals (managed via Admin) */}
+        {liveProducts.length > 0 && (
+          <section className={TrendingNowStyles.section}>
+            <h2 className={TrendingNowStyles.heading}>Latest in Store</h2>
+            <div className={TrendingNowStyles.grid}>
+              {liveProducts.map((product) => {
+                const imgSrc =
+                  product.variants?.[0]?.images?.[0]?.url || "/SM1.png";
+                const price = product.variants?.[0]?.sizes?.[0]?.price;
+                return (
+                  <Link
+                    key={product.id || product._id}
+                    href={getProductHref(product)}
+                    className={TrendingNowStyles.link}
+                  >
+                    <div className={TrendingNowStyles.imageContainer}>
+                      <Image
+                        src={imgSrc}
+                        alt={product.name}
+                        fill
+                        className={TrendingNowStyles.image}
+                      />
+                    </div>
+                    <div className={TrendingNowStyles.bottomDiv}>
+                      <span className={TrendingNowStyles.productName}>
+                        {product.name}
+                      </span>
+                      <span className={TrendingNowStyles.shopNowSpan}>
+                        {price != null ? `₹${price}` : "Shop Now"}
+                      </span>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* Accessories */}
         <section className={TrendingNowStyles.section}>
           <h2 className={TrendingNowStyles.heading}>
@@ -302,12 +411,12 @@ export default function HomePage() {
             <div className={FooterStyles.brandContainer}>
               <Image
                 src="/logo.png"
-                alt="SWAP"
+                alt="NagoMD"
                 width={128}
                 height={48}
                 className={FooterStyles.logoImage}
               />
-              <p className={FooterStyles.brandTitle}>SWAP</p>
+              <p className={FooterStyles.brandTitle}>NagoMD</p>
               <p className={FooterStyles.brandSubtitle}>
                 Style sharper. Checkout faster.
               </p>
@@ -409,7 +518,7 @@ export default function HomePage() {
           <div className={FooterStyles.separator}>
             <div className={FooterStyles.copyrightContainer}>
               <p className={FooterStyles.copyrightText}>
-                © {new Date().getFullYear()} SWAP. All rights reserved.
+                © {new Date().getFullYear()} NagoMD. All rights reserved.
               </p>
               <Link href="/contact" className={FooterStyles.footerLink}>
                 Contact Support
