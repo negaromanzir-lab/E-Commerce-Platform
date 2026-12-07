@@ -13,7 +13,10 @@ import { clearCart } from "../models/Cart.js";
 
 export const getMyOrders = async (req, res) => {
   try {
-    const user = req.user?.id || req.query.user;
+    const user =
+      req.user?.role === "admin"
+        ? req.query.user || req.user.id
+        : req.user?.id || req.query.user;
 
     if (!user) {
       return res.status(400).json({
