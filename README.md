@@ -1,6 +1,6 @@
-# SWAP — Fashion E-Commerce Platform
+# NagoMD — Fashion E-Commerce Platform
 
-SWAP is a full-stack fashion e-commerce platform structured as a three-app workspace:
+NagoMD is a full-stack fashion e-commerce platform structured as a three-app workspace:
 
 - **`frontend/`** — Customer storefront built with Next.js 16, React 19, Tailwind CSS v4, Framer Motion, and Lucide React (`http://localhost:3000`).
 - **`admin/`** — Admin management panel built with Next.js 16, React 19, and Tailwind CSS v4 (`http://127.0.0.1:3002`).
@@ -74,8 +74,8 @@ Eccomers-Platform/
    | `STRIPE_SECRET_KEY` | No | — | Optional Stripe secret key for online checkout |
    | `STRIPE_CURRENCY` | No | `inr` | Stripe currency code |
    | `BREVO_API_KEY` | No | — | Optional Brevo API key (OTPs log to console when unset) |
-   | `BREVO_SENDER_EMAIL` | No | `no-reply@swap.local` | Sender email for OTPs |
-   | `BREVO_SENDER_NAME` | No | `SWAP` | Sender display name |
+   | `BREVO_SENDER_EMAIL` | No | `no-reply@nagomd.local` | Sender email for OTPs |
+   | `BREVO_SENDER_NAME` | No | `NagoMD` | Sender display name |
 
 3. Start the API server (automatically initializes the PostgreSQL schema on startup):
 
@@ -139,6 +139,12 @@ Eccomers-Platform/
    ```
 
    This runs `next dev --webpack --hostname 127.0.0.1 -p 3002`. Open `http://127.0.0.1:3002`.
+
+   - On first launch (when no admin exists in the database), `http://127.0.0.1:3002/login` allows creating the initial admin account.
+   - To create or promote an admin account from the CLI at any time, run inside `backend/`:
+     ```bash
+     npm run create-admin -- admin@nagomd.local YourPassword123 "Admin Name"
+     ```
 
    Other scripts in `admin/`:
 
