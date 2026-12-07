@@ -98,7 +98,7 @@ export default function ContactPage() {
       : "-";
 
     const lines = [
-      " *SWAP Contact Form*",
+      " *NagoMD Contact Form*",
       "────────────────────────",
       "",
       "👤 *Personal Details*",
@@ -116,7 +116,7 @@ export default function ContactPage() {
       `${form.message || "No message provided"}`,
       "",
       "────────────────────────",
-      "_Sent via SWAP Website_",
+      "_Sent via NagoMD Website_",
       ` ${new Date().toLocaleDateString("en-IN", {
         weekday: "short",
         day: "2-digit",
@@ -164,7 +164,7 @@ export default function ContactPage() {
           <div className={contactPageStyles.headerBadge}>
             <MessageCircle className={contactPageStyles.headerIcon} />
             <span className={contactPageStyles.headerBadgeText}>
-              SWAP Support
+              NagoMD Support
             </span>
           </div>
 
