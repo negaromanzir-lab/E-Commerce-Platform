@@ -17,18 +17,37 @@ export function toPublicUser(row) {
   };
 }
 
-export async function createUser({ name, email, password }) {
+export async function createUser({ name, email, password, role = "user" }) {
   const id = randomUUID();
   const hashedPassword = await bcrypt.hash(password, 10);
 
   const { rows } = await query(
-    `INSERT INTO users (id, name, email, password)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO users (id, name, email, password, role)
+     VALUES ($1, $2, $3, $4, $5)
      RETURNING *`,
-    [id, name.trim(), email.trim().toLowerCase(), hashedPassword],
+    [id, name.trim(), email.trim().toLowerCase(), hashedPassword, role],
   );
 
   return rows[0];
+}
+
+export async function countAdmins() {
+  const { rows } = await query(
+    `SELECT COUNT(*)::int AS count FROM users WHERE role = 'admin'`,
+  );
+  return rows[0]?.count || 0;
+}
+
+export async function promoteUserToAdmin(email) {
+  const { rows } = await query(
+    `UPDATE users
+        SET role = 'admin',
+            updated_at = NOW()
+      WHERE LOWER(email) = LOWER($1)
+      RETURNING *`,
+    [String(email || "").trim()],
+  );
+  return rows[0] || null;
 }
 
 export async function findUserByEmail(email, { withPassword = false } = {}) {
