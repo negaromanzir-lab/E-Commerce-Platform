@@ -135,7 +135,7 @@ export default function Navbar() {
           <Link href="/" className={NavbarStyles.logoContainer}>
             <Image
               src={logo}
-              alt="SWAP"
+              alt="NagoMD"
               width={logo.width}
               height={logo.height}
               priority
