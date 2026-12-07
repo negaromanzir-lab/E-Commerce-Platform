@@ -45,7 +45,7 @@ export const createCheckoutSession = async (req, res) => {
       price_data: {
         currency: (process.env.STRIPE_CURRENCY || "inr").toLowerCase(),
         product_data: {
-          name: item.name || item.productName || "SWAP item",
+          name: item.name || item.productName || "NagoMD item",
         },
         unit_amount: Math.round(
           (Number(item.price) || 0) * 100,
