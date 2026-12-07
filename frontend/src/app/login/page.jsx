@@ -121,7 +121,7 @@ export default function LoginPage() {
               transition={{ delay: 0.25 }}
               className={styles.imageCopy}
             >
-              <span className={styles.brand}>SWAP</span>
+              <span className={styles.brand}>NagoMD</span>
               <h1 className={styles.imageTitle}>
                 Dress sharp. Checkout faster.
               </h1>
