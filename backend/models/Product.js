@@ -18,10 +18,15 @@ export function normalizeSubCategory(value) {
     chainnecklace: "necklace",
     necklaces: "necklace",
     sunglasses: "goggles",
+    goggle: "goggles",
     ties: "tieset",
     tiesandscarves: "tieset",
     tie: "tieset",
     handbag: "handbag",
+    trimmerpro: "trimmer",
+    styling: "trimmer",
+    premiumcologne: "cologne",
+    haircare: "hairserum",
   };
 
   return aliases[normalized] || normalized;
