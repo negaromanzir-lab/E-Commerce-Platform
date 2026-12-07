@@ -85,10 +85,23 @@ export default function CategoryPage() {
     "belts";
 
   const [apiProducts, setApiProducts] = useState([]);
+  const [apiLoaded, setApiLoaded] = useState(false);
   useEffect(() => {
+    let active = true;
     api(`/products/category/accessories/${encodeURIComponent(categoryKey)}`)
-      .then((r) => setApiProducts(r.products || []))
-      .catch(() => setApiProducts([]));
+      .then((r) => {
+        if (!active) return;
+        setApiProducts(r.products || []);
+        setApiLoaded(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setApiProducts([]);
+        setApiLoaded(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [categoryKey]);
   const fallbackKeyMap = {
     belt: "belts",
@@ -102,7 +115,7 @@ export default function CategoryPage() {
   };
 
   const categoryData = useMemo(() => {
-    if (apiProducts.length > 0) {
+    if (apiLoaded) {
       return apiProducts.reduce(
         (groups, p) => {
           const item = {
@@ -114,8 +127,15 @@ export default function CategoryPage() {
               color: v.color,
               image: v.images?.[0]?.url,
             })),
-            variants: (p.variants || []).flatMap((v) =>
-              (v.sizes || []).map((s) => ({ size: s.size, price: s.price })),
+            variants: Array.from(
+              new Map(
+                (p.variants || []).flatMap((v) =>
+                  (v.sizes || []).map((s) => [
+                    s.size,
+                    { size: s.size, price: s.price },
+                  ]),
+                ),
+              ).values(),
             ),
           };
           (groups[p.gender] ||= []).push(item);
@@ -135,7 +155,7 @@ export default function CategoryPage() {
       men: Array.isArray(fallback.men) ? fallback.men : [],
       women: Array.isArray(fallback.women) ? fallback.women : [],
     };
-  }, [apiProducts, categoryKey]);
+  }, [apiLoaded, apiProducts, categoryKey]);
 
   useEffect(() => {
     setSearchQuery("");
