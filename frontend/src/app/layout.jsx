@@ -6,7 +6,7 @@ import { RootLayoutStyles } from "@/app/styles/dummyStyles";
 
 // Minimal root layout that wraps children with provider and navbar
 export const metadata = {
-  title: "SWAP - Fashion E-commerce",
+  title: "NagoMD - Fashion E-commerce",
   description: "Style sharper. Checkout faster.",
 };
 
