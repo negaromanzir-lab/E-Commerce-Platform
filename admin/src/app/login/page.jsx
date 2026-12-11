@@ -95,7 +95,7 @@ export default function AdminLoginPage() {
           <p className={styles.description}>
             {setupMode
               ? "No admin account exists yet. Create the primary administrator account."
-              : "Sign in with an admin account to manage products, bookings, and inventory."}
+              : "Sign in to access the admin portal."}
           </p>
 
           <form onSubmit={handleSubmit} className={styles.form}>
@@ -184,11 +184,7 @@ export default function AdminLoginPage() {
             </p>
           ) : (
             <p className={styles.footer}>
-              Need to grant admin access? Run{" "}
-              <code className="text-bone">
-                npm run create-admin -- email@domain
-              </code>{" "}
-              in <code className="text-bone">backend/</code>.
+              Need to grant admin access?
             </p>
           )}
         </div>
