@@ -476,7 +476,7 @@ export default function ContactPage() {
                         Instagram Store
                       </div>
                       <div className={contactPageStyles.bodyText}>
-                        @HexagonDigitalServices
+                        @NagoMDServices
                       </div>
                       <div className={contactPageStyles.contactDescription}>
                         Latest collections
@@ -499,7 +499,7 @@ export default function ContactPage() {
                         Email Support
                       </div>
                       <div className={contactPageStyles.captionText}>
-                        support@hexagonsservices.com
+                        supportNago@gmail.com
                       </div>
                       <div className={contactPageStyles.contactDescription}>
                         Response within 24h
@@ -566,7 +566,7 @@ export default function ContactPage() {
           <div className={contactPageStyles.footerBadge}>
             <MapPin className={contactPageStyles.footerIcon} />
             <span className={contactPageStyles.footerText}>
-              Based in Lucknow, Uttar Pradesh | Shipping across India
+              Based in AMU Main Cumpas | Shipping across Location
             </span>
           </div>
         </div>
