@@ -1,7 +1,17 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Kaftan";
+  src: url("/kaftan-font/kaftan-trial.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
+  --font-hanken: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-kaftan: "Kaftan", Georgia, serif;
   --ink: #0D0F13;
   --graphite: #15181E;
   --slate: #1D2129;
