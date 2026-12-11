@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import logo from "../../public/logo.png";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, ChevronRight, Mail } from "lucide-react";
 
@@ -410,13 +411,12 @@ export default function HomePage() {
           <div className={FooterStyles.grid}>
             <div className={FooterStyles.brandContainer}>
               <Image
-                src="/logo.png"
+                src={logo}
                 alt="NagoMD"
-                width={128}
-                height={48}
+                width={logo.width}
+                height={logo.height}
                 className={FooterStyles.logoImage}
               />
-              <p className={FooterStyles.brandTitle}>NagoMD</p>
               <p className={FooterStyles.brandSubtitle}>
                 Style sharper. Checkout faster.
               </p>
