@@ -1,1385 +1,559 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import toast from "react-hot-toast";
 import {
-  Search,
-  Edit,
-  Trash2,
-  X,
-  CheckCircle,
-  AlertCircle,
-  Plus,
-  Trash,
-  Loader2,
+  ArrowUpDown,
+  Edit3,
+  Eye,
   ImageOff,
+  LayoutGrid,
+  List,
+  Package,
+  Plus,
+  Search,
+  Trash2,
 } from "lucide-react";
-import Navbar from "@/components/Navbar";
-import AdminPageBackground from "@/components/AdminPageBackground";
-import { productGalleryStyles, AdminRemainingStyles } from "@/app/styles/dummyStyles";
+
 import { api } from "@/lib/api";
 import {
-  createId,
   filterCatalogProducts,
   getAvailableTypeOptions,
-  getColorImage,
   getColorName,
   getProductGroupLabel,
-  getTypeOptionsForGroup,
   toCatalogProduct,
 } from "@/lib/product-catalog";
+import { formatCurrency } from "@/lib/utilities";
+import ConfirmDialog from "@/components/shared/ConfirmDialog";
+import { EmptyState, ErrorState } from "@/components/shared/EmptyState";
+import {
+  GridCardSkeleton,
+  TableSkeleton,
+} from "@/components/shared/LoadingSkeleton";
+import { Pagination } from "@/components/shared/Pagination";
+import ProductEditModal from "@/components/products/ProductEditModal";
+import ProductViewModal from "@/components/products/ProductViewModal";
 
-// --- Toast ---
-function Toast({ message, type, onClose }) {
-  return (
-    <div className={productGalleryStyles.toastContainer(type)} role="status" aria-live="polite">
-      <div className={productGalleryStyles.toastInner}>
-        {type === "success" ? (
-          <CheckCircle className={productGalleryStyles.toastIconSuccess} />
-        ) : (
-          <AlertCircle className={productGalleryStyles.toastIconError} />
-        )}
-        <span className={productGalleryStyles.toastMessage}>{message}</span>
-        <button
-          onClick={onClose}
-          className={productGalleryStyles.toastCloseButton}
-          aria-label="Close notification"
-        >
-          <X className={AdminRemainingStyles.listProducts.icon4} />
-        </button>
-      </div>
-    </div>
-  );
+function getStartingPrice(product) {
+  const entries =
+    product.group === "grooming" ? product.volumes || [] : product.sizes || [];
+  if (!entries.length) return 0;
+  return Math.min(...entries.map((e) => Number(e.price) || 0));
 }
 
-// --- Main Page ---
-export default function Page() {
+export default function ListProductsPage() {
   const [products, setProducts] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState("");
   const [primaryFilter, setPrimaryFilter] = useState("all");
   const [subCategoryFilter, setSubCategoryFilter] = useState("all");
   const [genderFilter, setGenderFilter] = useState("all");
-  const [query, setQuery] = useState("");
-  const [editing, setEditing] = useState(null);
-  const [showModal, setShowModal] = useState(false);
-  const [imagePreview, setImagePreview] = useState(null);
-  const [imageFile, setImageFile] = useState(null);
-  const [toast, setToast] = useState(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState(null);
-  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [query, setQuery] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return new URLSearchParams(window.location.search).get("q") || "";
+  });
+  const [sortBy, setSortBy] = useState("newest");
+  const [viewMode, setViewMode] = useState("grid");
+  const [page, setPage] = useState(1);
 
-  const showToast = useCallback((message, type = "success") => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3000);
-  }, []);
+  const [viewTarget, setViewTarget] = useState(null);
+  const [editTarget, setEditTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const pageSize = viewMode === "grid" ? 12 : 10;
 
   const loadProducts = useCallback(async () => {
     setIsLoading(true);
     try {
       const result = await api("/products");
-      setProducts(result.products.map(toCatalogProduct));
+      setProducts((result?.products || []).map(toCatalogProduct).filter(Boolean));
+      setError("");
     } catch (err) {
-      showToast(err.message, "error");
+      setError(err?.message || "Failed to load products.");
     } finally {
       setIsLoading(false);
     }
-  }, [showToast]);
+  }, []);
 
   useEffect(() => {
     loadProducts();
   }, [loadProducts]);
-  const currentSubOptions = useMemo(() => {
-    return getAvailableTypeOptions(products, primaryFilter);
-  }, [primaryFilter, products]);
+
+  const currentSubOptions = useMemo(
+    () => getAvailableTypeOptions(products, primaryFilter),
+    [primaryFilter, products],
+  );
 
   const filtered = useMemo(() => {
-    return filterCatalogProducts(products, {
+    const base = filterCatalogProducts(products, {
       group: primaryFilter,
       type: subCategoryFilter,
       gender: genderFilter,
       query,
     });
-  }, [products, primaryFilter, subCategoryFilter, genderFilter, query]);
 
-  const editTypeOptions = useMemo(() => {
-    return getTypeOptionsForGroup(editing?.group);
-  }, [editing?.group]);
-
-  const handleEdit = (product) => {
-    // deep clone product so we can mutate safely in modal
-    setEditing(JSON.parse(JSON.stringify(product)));
-    setImagePreview(product.image);
-    setImageFile(null);
-    setShowModal(true);
-  };
-
-  const handleMainImageChange = (file) => {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      showToast("Please select an image file.", "error");
-      return;
+    if (sortBy === "name-asc") {
+      return [...base].sort((a, b) =>
+        String(a.name || "").localeCompare(String(b.name || "")),
+      );
     }
-
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setImagePreview(reader.result);
-      setImageFile(file);
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleSave = async () => {
-    if (!editing.name || !editing.category) {
-      showToast("Please fill required fields", "error");
-      return;
+    if (sortBy === "price-asc") {
+      return [...base].sort(
+        (a, b) => getStartingPrice(a) - getStartingPrice(b),
+      );
     }
+    if (sortBy === "price-desc") {
+      return [...base].sort(
+        (a, b) => getStartingPrice(b) - getStartingPrice(a),
+      );
+    }
+    return base;
+  }, [products, primaryFilter, subCategoryFilter, genderFilter, query, sortBy]);
 
-    setIsSaving(true);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginated = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, safePage, pageSize]);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      const variantEntries =
-        editing.group === "grooming"
-          ? editing.volumes || []
-          : editing.sizes || [];
-      if (
-        !editing.brand?.trim() ||
-        !editing.gender ||
-        variantEntries.length === 0
-      ) {
-        showToast(
-          "Please complete the product details and add at least one price.",
-          "error",
-        );
-        return;
-      }
-      let uploaded = null;
-      if (imageFile) {
-        const form = new FormData();
-        form.append("image", imageFile);
-        uploaded = await api("/upload", { method: "POST", body: form });
-      }
-      const imageUrl = uploaded?.imageUrl || imagePreview || editing.image;
-      const publicId =
-        uploaded?.publicId || editing.colors?.[0]?.publicId || "";
-      const colors = await Promise.all(
-        (editing.colors || [{ color: "" }]).map(async (c) => {
-          if (!c.file) return c;
-          const form = new FormData();
-          form.append("image", c.file);
-          const result = await api("/upload", { method: "POST", body: form });
-          return { ...c, image: result.imageUrl, publicId: result.publicId };
-        }),
-      );
-      const colorsToSave = colors.length
-        ? colors
-        : [{ color: "", image: imageUrl, publicId }];
-      await api(`/products/${editing.id}`, {
-        method: "PUT",
-        body: JSON.stringify({
-          name: editing.name,
-          brand: editing.brand,
-          category: editing.group,
-          subCategory: editing.category,
-          gender: editing.gender,
-          variants: colorsToSave.map((c) => ({
-            color: getColorName(c),
-            images: [
-              {
-                // Grooming has one main image. Accessories and clothing retain
-                // their separate image for each colour.
-                url:
-                  editing.group === "grooming" ? imageUrl : c.image || imageUrl,
-                publicId:
-                  editing.group === "grooming"
-                    ? publicId
-                    : c.publicId || publicId,
-              },
-            ],
-            sizes: variantEntries.map((entry) => ({
-              size: entry.size || entry.label,
-              price: Number(entry.price),
-            })),
-          })),
-        }),
-      });
-      setShowModal(false);
-      setEditing(null);
-      setImagePreview(null);
-      setImageFile(null);
-      await loadProducts();
-      showToast("Product updated successfully!");
+      await api(`/products/${deleteTarget.id}`, { method: "DELETE" });
+      setProducts((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+      toast.success("Product deleted successfully!");
+      setDeleteTarget(null);
     } catch (err) {
-      showToast(err.message, "error");
+      toast.error(err?.message || "Failed to delete product.");
     } finally {
-      setIsSaving(false);
+      setDeleting(false);
     }
   };
 
-  const handleDelete = async (id) => {
-    setDeletingId(id);
-    try {
-      await api(`/products/${id}`, { method: "DELETE" });
-      setProducts((prev) => prev.filter((p) => p.id !== id));
-      showToast("Product deleted successfully!");
-    } catch (err) {
-      showToast(err.message, "error");
-    } finally {
-      setDeletingId(null);
-    }
-  };
-
-  // Variant helpers used inside modal (stock removed)
-  const addVariant = (type) => {
-    if (!editing) return;
-    if (type === "volume") {
-      const arr = editing.volumes || [];
-      const entry = { id: createId("v"), label: "", price: "" };
-      setEditing({ ...editing, volumes: [...arr, entry] });
-      return;
-    }
-    if (type === "size") {
-      const arr = editing.sizes || [];
-      const entry = { id: createId("s"), size: "", price: 0 };
-      setEditing({ ...editing, sizes: [...arr, entry] });
-      return;
-    }
-    if (type === "color") {
-      const arr = editing.colors || [];
-      setEditing({ ...editing, colors: [...arr, { color: "" }] });
-      return;
-    }
-  };
-
-  const updateVariant = (type, idOrIndex, field, value) => {
-    if (!editing) return;
-    if (type === "volume") {
-      const arr = (editing.volumes || []).map((v) =>
-        v.id === idOrIndex ? { ...v, [field]: value } : v,
-      );
-      setEditing({ ...editing, volumes: arr });
-      return;
-    }
-    if (type === "size") {
-      const arr = (editing.sizes || []).map((s) =>
-        s.id === idOrIndex ? { ...s, [field]: value } : s,
-      );
-      setEditing({ ...editing, sizes: arr });
-      return;
-    }
-    if (type === "color") {
-      const arr = (editing.colors || []).map((c, idx) =>
-        idx === idOrIndex
-          ? { ...(typeof c === "object" ? c : { color: c }), color: value }
-          : c,
-      );
-      setEditing({ ...editing, colors: arr });
-      return;
-    }
-  };
-
-  const updateColorImage = (index, file) => {
-    if (!editing || !file) return;
-    const reader = new FileReader();
-    reader.onloadend = () =>
-      setEditing((prev) => ({
-        ...prev,
-        colors: (prev.colors || []).map((c, i) =>
-          i === index
-            ? {
-                ...(typeof c === "object" ? c : { color: c }),
-                file,
-                image: reader.result,
-                imagePreview: reader.result,
-              }
-            : c,
-        ),
-      }));
-    reader.readAsDataURL(file);
-  };
-
-  const removeVariant = (type, idOrIndex) => {
-    if (!editing) return;
-    if (type === "volume") {
-      setEditing({
-        ...editing,
-        volumes: (editing.volumes || []).filter((v) => v.id !== idOrIndex),
-      });
-      return;
-    }
-    if (type === "size") {
-      setEditing({
-        ...editing,
-        sizes: (editing.sizes || []).filter((s) => s.id !== idOrIndex),
-      });
-      return;
-    }
-    if (type === "color") {
-      setEditing({
-        ...editing,
-        colors: (editing.colors || []).filter((_, i) => i !== idOrIndex),
-      });
-      return;
-    }
+  const resetFilters = () => {
+    setPrimaryFilter("all");
+    setSubCategoryFilter("all");
+    setGenderFilter("all");
+    setQuery("");
+    setSortBy("newest");
+    setPage(1);
   };
 
   return (
-    <>
-      <Navbar />
-      <AdminPageBackground />
-      <div className={productGalleryStyles.mainContainer}>
-        {toast && <Toast {...toast} onClose={() => setToast(null)} />}
-        {deleteTarget && (
-          <div className={AdminRemainingStyles.listProducts.deleteToast}>
-            <p className={AdminRemainingStyles.listProducts.deleteTitle}>Delete this product?</p>
-            <p className={AdminRemainingStyles.listProducts.mutedSmallText}>
-              The product and its Cloudinary images will be removed.
-            </p>
-            <div className={AdminRemainingStyles.listProducts.deleteActions}>
-              <button
-                onClick={() => setDeleteTarget(null)}
-                disabled={deletingId === deleteTarget}
-                className={AdminRemainingStyles.listProducts.cancelDelete}
-              >
-                Cancel
-              </button>
-              <button
-                onClick={async () => {
-                  await handleDelete(deleteTarget);
-                  setDeleteTarget(null);
-                }}
-                disabled={deletingId === deleteTarget}
-                className={AdminRemainingStyles.listProducts.confirmDelete}
-              >
-                {deletingId === deleteTarget ? (
-                  <>
-                    <Loader2 className={AdminRemainingStyles.listProducts.inlineSpinner} />
-                    Deleting...
-                  </>
-                ) : (
-                  "Delete"
-                )}
-              </button>
-            </div>
-          </div>
-        )}
-        <div className={productGalleryStyles.contentContainer}>
-          <header className={productGalleryStyles.headerContainer}>
-            <div className={productGalleryStyles.headerTitleContainer}>
-              <div>
-                <h1 className={productGalleryStyles.headerTitle}>
-                  Product List
-                </h1>
-                <p className={productGalleryStyles.headerSubtitle}>
-                  Manage grooming, accessories and clothing with variants
-                </p>
-              </div>
-
-              <div className={productGalleryStyles.searchContainer}>
-                <div className={productGalleryStyles.searchInputContainer}>
-                  <div className={productGalleryStyles.searchIconContainer}>
-                    <Search className={productGalleryStyles.searchIcon} />
-                  </div>
-                  <input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search products..."
-                    className={productGalleryStyles.searchInput}
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className={productGalleryStyles.filterContainer}>
-              <div className={productGalleryStyles.primaryFilterContainer}>
-                <div
-                  className={productGalleryStyles.primaryFilterButtonsContainer}
-                >
-                  {[
-                    { key: "all", label: "All" },
-                    { key: "grooming", label: "Grooming" },
-                    { key: "accessories", label: "Accessories" },
-                    { key: "clothing", label: "Clothing" },
-                  ].map((opt) => (
-                    <button
-                      key={opt.key}
-                      onClick={() => {
-                        setPrimaryFilter(opt.key);
-                        setSubCategoryFilter("all");
-                      }}
-                      className={productGalleryStyles.primaryFilterButton(
-                        primaryFilter === opt.key,
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className={productGalleryStyles.categoryFilterContainer}>
-                <select
-                  value={subCategoryFilter}
-                  onChange={(e) => setSubCategoryFilter(e.target.value)}
-                  className={productGalleryStyles.categorySelect}
-                >
-                  {currentSubOptions.map((option) => (
-                    <option
-                      key={option.value}
-                      value={option.value}
-                      className={productGalleryStyles.selectOption}
-                    >
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className={productGalleryStyles.genderFilterContainer}>
-                <select
-                  value={genderFilter}
-                  onChange={(e) => setGenderFilter(e.target.value)}
-                  className={productGalleryStyles.genderSelect}
-                >
-                  <option
-                    value="all"
-                    className={productGalleryStyles.selectOption}
-                  >
-                    Genders
-                  </option>
-                  <option
-                    value="men"
-                    className={productGalleryStyles.selectOption}
-                  >
-                    Men
-                  </option>
-                  <option
-                    value="women"
-                    className={productGalleryStyles.selectOption}
-                  >
-                    Women
-                  </option>
-                </select>
-              </div>
-            </div>
-          </header>
-
-          <section>
-            {isLoading ? (
-              <div className={productGalleryStyles.emptyStateContainer}>
-                <Loader2 className={AdminRemainingStyles.listProducts.loadingSpinner} />
-                <div className={productGalleryStyles.emptyStateText}>
-                  Loading products...
-                </div>
-              </div>
-            ) : filtered.length === 0 ? (
-              <div className={productGalleryStyles.emptyStateContainer}>
-                <div className={productGalleryStyles.emptyStateText}>
-                  No products found matching your criteria
-                </div>
-                <button
-                  onClick={() => {
-                    setPrimaryFilter("all");
-                    setSubCategoryFilter("all");
-                    setGenderFilter("all");
-                    setQuery("");
-                  }}
-                  className={productGalleryStyles.clearFiltersButton}
-                >
-                  Clear Filters
-                </button>
-              </div>
-            ) : (
-              <div className={productGalleryStyles.productGrid}>
-                {filtered.map((product) => (
-                  <article
-                    key={product.id}
-                    className={productGalleryStyles.productCard}
-                  >
-                    <div className={productGalleryStyles.productImageContainer}>
-                      {product.image && (
-                        <img
-                          src={product.image}
-                          alt={product.name}
-                          width="600"
-                          height="800"
-                          loading="lazy"
-                          className={productGalleryStyles.productImage}
-                          onError={(event) => {
-                            event.currentTarget.hidden = true;
-                            event.currentTarget.parentElement.querySelector("[data-image-empty]").hidden = false;
-                          }}
-                        />
-                      )}
-                      <div data-image-empty hidden={Boolean(product.image)} className={productGalleryStyles.missingImage}>
-                        <ImageOff aria-hidden="true" className={AdminRemainingStyles.listProducts.emptyImageIcon} />
-                        <span>No image uploaded</span>
-                      </div>
-                      <div
-                        className={productGalleryStyles.productCategoryBadge}
-                      >
-                        <span
-                          className={productGalleryStyles.productCategoryLabel}
-                        >
-                          {getProductGroupLabel(product.group)}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className={productGalleryStyles.productInfoContainer}>
-                      <div className={AdminRemainingStyles.listProducts.variantCard}>
-                        <p className={AdminRemainingStyles.listProducts.sectionLabel}>
-                          Product name
-                        </p>
-                        <h3 className={productGalleryStyles.productName}>
-                          {product.name}
-                        </h3>
-                        <p className={AdminRemainingStyles.listProducts.sectionLabel}>
-                          Brand
-                        </p>
-                        <p className={productGalleryStyles.productBrand}>
-                          {product.brand || "Not specified"}
-                        </p>
-                      </div>
-
-                      <div className={productGalleryStyles.variantSection}>
-                        {product.group === "grooming" && (
-                          <div className={AdminRemainingStyles.listProducts.column}>
-                            <div className={productGalleryStyles.variantTitle}>
-                              Volume & price
-                            </div>
-                            <ul className={productGalleryStyles.volumeList}>
-                              {(product.volumes || []).map((v) => (
-                                <li
-                                  key={v.id}
-                                  className={productGalleryStyles.volumeItem}
-                                >
-                                  <div>
-                                    <div
-                                      className={
-                                        productGalleryStyles.volumeLabel
-                                      }
-                                    >
-                                      {v.label}
-                                    </div>
-                                  </div>
-                                  <div
-                                    className={productGalleryStyles.volumePrice}
-                                  >
-                                    ₹{v.price}
-                                  </div>
-                                </li>
-                              ))}
-                            </ul>
-                            {(product.colors || []).some((c) =>
-                              getColorName(c).trim(),
-                            ) && (
-                              <div
-                                className={productGalleryStyles.colorsContainer}
-                              >
-                                {(product.colors || [])
-                                  .filter((c) => getColorName(c).trim())
-                                  .map((c, i) => (
-                                    <div
-                                      key={i}
-                                      className={AdminRemainingStyles.listProducts.variantBadge}
-                                    >
-                                      {getColorImage(c) && (
-                                        <img
-                                          src={getColorImage(c)}
-                                          alt={getColorName(c)}
-                                          className={AdminRemainingStyles.listProducts.thumbnail}
-                                        />
-                                      )}
-                                      <span>
-                                        {getColorName(c) || "Default"}
-                                      </span>
-                                    </div>
-                                  ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {product.group === "accessories" && (
-                          <div className={AdminRemainingStyles.listProducts.column}>
-                            <div className={productGalleryStyles.variantTitle}>
-                              Size, price & colour
-                            </div>
-                            <div
-                              className={productGalleryStyles.sizesContainer}
-                            >
-                              {(product.sizes || []).map((s) => (
-                                <div
-                                  key={`${s.size}-${s.price}`}
-                                  className={productGalleryStyles.sizeBadge}
-                                >
-                                  <span className={AdminRemainingStyles.listProducts.sizeLabel}>Size:</span>
-                                  <span className={AdminRemainingStyles.listProducts.sizeValue}>
-                                    {s.size}
-                                  </span>
-                                  <span className={AdminRemainingStyles.listProducts.separator}>•</span>
-                                  <span className={AdminRemainingStyles.listProducts.sizeLabel}>Price:</span>
-                                  <span className={AdminRemainingStyles.listProducts.priceValue}>
-                                    ₹{s.price}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                            <div
-                              className={productGalleryStyles.colorsContainer}
-                            >
-                              {(product.colors || []).map((c, i) => (
-                                <div
-                                  key={i}
-                                  className={AdminRemainingStyles.listProducts.variantBadge}
-                                >
-                                  {getColorImage(c) && (
-                                    <img
-                                      src={getColorImage(c)}
-                                      alt={getColorName(c)}
-                                      className={AdminRemainingStyles.listProducts.thumbnail}
-                                    />
-                                  )}
-                                  <span>{getColorName(c) || "Default"}</span>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {product.group === "clothing" && (
-                          <div className={AdminRemainingStyles.listProducts.column}>
-                            <div className={productGalleryStyles.variantTitle}>
-                              Size & price
-                            </div>
-                            <div
-                              className={productGalleryStyles.sizesContainer}
-                            >
-                              {(product.sizes || []).map((s) => (
-                                <div
-                                  key={`${s.size}-${s.price}`}
-                                  className={productGalleryStyles.sizeBadge}
-                                >
-                                  <span className={AdminRemainingStyles.listProducts.sizeLabel}>Size:</span>
-                                  <span className={AdminRemainingStyles.listProducts.sizeValue}>
-                                    {s.size}
-                                  </span>
-                                  <span className={AdminRemainingStyles.listProducts.separator}>•</span>
-                                  <span className={AdminRemainingStyles.listProducts.sizeLabel}>Price:</span>
-                                  <span className={AdminRemainingStyles.listProducts.priceValue}>
-                                    ₹{s.price}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-
-                            <div className={AdminRemainingStyles.listProducts.marginTop}>
-                              <div
-                                className={productGalleryStyles.variantTitle}
-                              >
-                                Colours
-                              </div>
-                              <div className={AdminRemainingStyles.listProducts.wrappingRow}>
-                                {(product.colors || []).length > 0 ? (
-                                  (product.colors || []).map((c, i) => (
-                                    <div
-                                      key={i}
-                                      className={AdminRemainingStyles.listProducts.variantBadge}
-                                    >
-                                      {getColorImage(c) && (
-                                        <img
-                                          src={getColorImage(c)}
-                                          alt={getColorName(c)}
-                                          className={AdminRemainingStyles.listProducts.thumbnail}
-                                        />
-                                      )}
-                                      <span>{getColorName(c)}</span>
-                                    </div>
-                                  ))
-                                ) : (
-                                  <div className={AdminRemainingStyles.listProducts.mutedText}>
-                                    No colours set
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className={productGalleryStyles.productFooter}>
-                        <div className={productGalleryStyles.productGender}>
-                          {product.gender}
-                        </div>
-
-                        <div className={productGalleryStyles.productActions}>
-                          <button
-                            onClick={() => handleEdit(product)}
-                            className={productGalleryStyles.editButton}
-                          >
-                            <Edit className={AdminRemainingStyles.listProducts.icon4} />{" "}
-                            <span className={AdminRemainingStyles.listProducts.desktopOnly}>Edit</span>
-                            <span className={AdminRemainingStyles.listProducts.mobileOnly}>Edit</span>
-                          </button>
-                          <button
-                            onClick={() => setDeleteTarget(product.id)}
-                            disabled={deletingId === product.id}
-                            className={productGalleryStyles.deleteButton}
-                          >
-                            <Trash2 className={AdminRemainingStyles.listProducts.icon4} />{" "}
-                            <span className={AdminRemainingStyles.listProducts.desktopOnly}>
-                              {deletingId === product.id
-                                ? "Deleting..."
-                                : "Delete"}
-                            </span>
-                            <span className={AdminRemainingStyles.listProducts.mobileOnly}>
-                              {deletingId === product.id ? "..." : "Del"}
-                            </span>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <h1 className="font-display text-3xl font-normal tracking-tight text-[#ECE8E0]">
+            Product Inventory
+          </h1>
+          <p className="mt-1 text-sm text-[#9B9EA8]">
+            Manage {products.length} products across clothing, accessories, and
+            grooming.
+          </p>
         </div>
 
-        {/* Modal */}
-        {showModal && editing && (
-          <div className={productGalleryStyles.modalOverlay}>
-            <div
-              className={productGalleryStyles.modalBackdrop}
-              onClick={() => {
-                setShowModal(false);
-                setEditing(null);
-                setImagePreview(null);
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/addcategories"
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#CDB08A] px-4 py-2 text-sm font-semibold text-[#1A1510] transition-all hover:brightness-95"
+          >
+            <Plus className="h-4 w-4" />
+            Add Clothing
+          </Link>
+          <Link
+            href="/addaccessories"
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[#2A2F39] bg-[#15181E] px-3.5 py-2 text-sm font-medium text-[#ECE8E0] hover:border-[#CDB08A]/50"
+          >
+            + Accessory
+          </Link>
+          <Link
+            href="/addgrooming"
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[#2A2F39] bg-[#15181E] px-3.5 py-2 text-sm font-medium text-[#ECE8E0] hover:border-[#CDB08A]/50"
+          >
+            + Grooming
+          </Link>
+        </div>
+      </div>
+
+      {/* Filters Toolbar */}
+      <div className="space-y-4 rounded-xl border border-[#2A2F39] bg-[#15181E] p-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          {/* Category Tabs */}
+          <div className="inline-flex flex-wrap gap-1.5 rounded-lg border border-[#2A2F39] bg-[#0D0F13] p-1">
+            {[
+              { key: "all", label: "All" },
+              { key: "clothing", label: "Clothing" },
+              { key: "accessories", label: "Accessories" },
+              { key: "grooming", label: "Grooming" },
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => {
+                  setPrimaryFilter(tab.key);
+                  setSubCategoryFilter("all");
+                  setPage(1);
+                }}
+                className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                  primaryFilter === tab.key
+                    ? "bg-[#CDB08A] text-[#1A1510]"
+                    : "text-[#9B9EA8] hover:text-[#ECE8E0]"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Search & View Controls */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative min-w-[200px] flex-1 sm:flex-initial">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9B9EA8]" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search name, brand, type..."
+                aria-label="Search products"
+                className="h-9 w-full rounded-lg border border-[#2A2F39] bg-[#0D0F13] pl-9 pr-3 text-xs text-[#ECE8E0] placeholder:text-[#9B9EA8] focus:border-[#CDB08A] focus:outline-none"
+              />
+            </div>
+
+            <select
+              value={subCategoryFilter}
+              onChange={(e) => {
+                setSubCategoryFilter(e.target.value);
+                setPage(1);
               }}
-            />
+              aria-label="Filter by subcategory"
+              className="h-9 rounded-lg border border-[#2A2F39] bg-[#0D0F13] px-3 text-xs text-[#ECE8E0]"
+            >
+              {currentSubOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
 
-            <div className={productGalleryStyles.modalContainer}>
-              <div className={productGalleryStyles.modalContent}>
-                <div className={productGalleryStyles.modalHeader}>
-                  <h2 className={productGalleryStyles.modalTitle}>
-                    Edit Product
-                  </h2>
-                  <button
-                    onClick={() => {
-                      setShowModal(false);
-                      setEditing(null);
-                      setImagePreview(null);
-                    }}
-                    className={productGalleryStyles.modalCloseButton}
-                  >
-                    <X className={AdminRemainingStyles.listProducts.icon5} />
-                  </button>
-                </div>
+            <select
+              value={genderFilter}
+              onChange={(e) => {
+                setGenderFilter(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter by gender"
+              className="h-9 rounded-lg border border-[#2A2F39] bg-[#0D0F13] px-3 text-xs text-[#ECE8E0]"
+            >
+              <option value="all">All Genders</option>
+              <option value="men">Men</option>
+              <option value="women">Women</option>
+            </select>
 
-                <div className={productGalleryStyles.formGrid}>
-                  {editing.group === "grooming" && (
-                    <div>
-                      <label className={productGalleryStyles.imageUploadLabel}>
-                        Main Product Image
-                      </label>
-                      <div className={AdminRemainingStyles.listProducts.flexGap}>
-                        <div
-                          className={productGalleryStyles.imagePreviewContainer}
-                        >
-                          {imagePreview || editing.image ? (
-                            <img
-                              src={imagePreview || editing.image}
-                              alt="Main product preview"
-                              className={productGalleryStyles.imagePreview}
-                            />
-                          ) : (
-                            <div className={AdminRemainingStyles.listProducts.emptyState}>
-                              No image selected
-                            </div>
-                          )}
-                        </div>
-                        <label className={AdminRemainingStyles.listProducts.imageUploadLabel}>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={(e) =>
-                              handleMainImageChange(e.target.files?.[0])
-                            }
-                            className={AdminRemainingStyles.addAccessories.hidden}
-                          />
-                          Replace main image
-                        </label>
-                      </div>
-                    </div>
-                  )}
+            <div className="relative flex items-center">
+              <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#9B9EA8]" />
+              <select
+                value={sortBy}
+                onChange={(e) => {
+                  setSortBy(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Sort products"
+                className="h-9 rounded-lg border border-[#2A2F39] bg-[#0D0F13] pl-8 pr-3 text-xs text-[#ECE8E0]"
+              >
+                <option value="newest">Newest</option>
+                <option value="name-asc">Name A–Z</option>
+                <option value="price-asc">Price: Low → High</option>
+                <option value="price-desc">Price: High → Low</option>
+              </select>
+            </div>
 
-                  <div className={productGalleryStyles.formField}>
-                    <div>
-                      <label className={productGalleryStyles.inputLabel}>
-                        Product Name{" "}
-                        <span className={productGalleryStyles.requiredStar}>
-                          *
-                        </span>
-                      </label>
-                      <input
-                        value={editing.name}
-                        onChange={(e) =>
-                          setEditing({ ...editing, name: e.target.value })
-                        }
-                        className={productGalleryStyles.textInput}
-                        placeholder="Enter product name"
-                      />
-                    </div>
-
-                    <div className={productGalleryStyles.grid2}>
-                      <div>
-                        <label className={productGalleryStyles.inputLabel}>
-                          Brand{" "}
-                          <span className={productGalleryStyles.requiredStar}>
-                            *
-                          </span>
-                        </label>
-                        <input
-                          value={editing.brand}
-                          onChange={(e) =>
-                            setEditing({ ...editing, brand: e.target.value })
-                          }
-                          className={AdminRemainingStyles.listProducts.input}
-                          placeholder="Brand name"
-                        />
-                      </div>
-
-                      <div>
-                        <label className={productGalleryStyles.inputLabel}>
-                          Type{" "}
-                          <span className={productGalleryStyles.requiredStar}>
-                            *
-                          </span>
-                        </label>
-                        <select
-                          value={editing.category}
-                          onChange={(e) =>
-                            setEditing({ ...editing, category: e.target.value })
-                          }
-                          className={AdminRemainingStyles.listProducts.input}
-                        >
-                          <option value="">Select type</option>
-                          {editTypeOptions.map((option) => (
-                            <option key={option.value} value={option.value}>
-                              {option.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className={productGalleryStyles.grid1sm2}>
-                      <div>
-                        <label className={productGalleryStyles.inputLabel}>
-                          Gender
-                        </label>
-                        <select
-                          value={editing.gender}
-                          onChange={(e) =>
-                            setEditing({ ...editing, gender: e.target.value })
-                          }
-                          className={AdminRemainingStyles.listProducts.input}
-                        >
-                          <option value="men">Men</option>
-                          <option value="women">Women</option>
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Variant editors - responsive grids so on mobile inputs stack */}
-                <div className={productGalleryStyles.variantEditorContainer}>
-                  {editing.group === "grooming" && (
-                    <div
-                      className={productGalleryStyles.variantSectionContainer}
-                    >
-                      <div
-                        className={productGalleryStyles.variantSectionHeader}
-                      >
-                        <h3
-                          className={productGalleryStyles.variantSectionTitle}
-                        >
-                          Volumes (ml) & Prices
-                        </h3>
-                        <div className={AdminRemainingStyles.listProducts.addButtonRow}>
-                          <button
-                            onClick={() => addVariant("volume")}
-                            className={productGalleryStyles.addVariantButton}
-                          >
-                            <Plus className={AdminRemainingStyles.listProducts.icon4} /> Add Volume
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className={AdminRemainingStyles.listProducts.variantsGrid}>
-                        {(editing.volumes || []).map((v) => (
-                          <div
-                            key={v.id}
-                            className={productGalleryStyles.volumeItemGrid}
-                          >
-                            <input
-                              aria-label="Volume"
-                              className={productGalleryStyles.volumeInput}
-                              value={v.label}
-                              placeholder="Volume"
-                              onChange={(e) =>
-                                updateVariant(
-                                  "volume",
-                                  v.id,
-                                  "label",
-                                  e.target.value,
-                                )
-                              }
-                            />
-                            <input
-                              type="number"
-                              inputMode="numeric"
-                              aria-label="Price"
-                              placeholder="Price"
-                              className={`${productGalleryStyles.volumePriceInput} ${AdminRemainingStyles.shared.schemeDark}`}
-                              value={v.price}
-                              onChange={(e) =>
-                                updateVariant(
-                                  "volume",
-                                  v.id,
-                                  "price",
-                                  e.target.value,
-                                )
-                              }
-                            />
-                            <div
-                              className={
-                                productGalleryStyles.volumeRemoveButton
-                              }
-                            >
-                              <button
-                                onClick={() => removeVariant("volume", v.id)}
-                                className={productGalleryStyles.removeButton}
-                                title="Remove volume"
-                              >
-                                <Trash2 className={AdminRemainingStyles.listProducts.smallDeleteIcon} />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      {(editing.volumes || []).length === 0 && (
-                        <div className={AdminRemainingStyles.listProducts.mutedTextSmall}>
-                          No volumes yet — add one to set specific prices.
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {editing.group === "accessories" && (
-                    <div
-                      className={productGalleryStyles.variantSectionContainer}
-                    >
-                      <div
-                        className={productGalleryStyles.variantSectionHeader}
-                      >
-                        <h3
-                          className={productGalleryStyles.variantSectionTitle}
-                        >
-                          Sizes & Prices
-                        </h3>
-                        <div className={AdminRemainingStyles.listProducts.addButtonRow}>
-                          <button
-                            onClick={() => addVariant("size")}
-                            className={productGalleryStyles.addVariantButton}
-                          >
-                            <Plus className={AdminRemainingStyles.listProducts.icon4} /> Add Size
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className={AdminRemainingStyles.listProducts.variantsGrid}>
-                        {(editing.sizes || []).map((s) => (
-                          <div
-                            key={s.id}
-                            className={productGalleryStyles.sizeItemGrid}
-                          >
-                            <input
-                              className={productGalleryStyles.sizeInput}
-                              value={s.size}
-                              onChange={(e) =>
-                                updateVariant(
-                                  "size",
-                                  s.id,
-                                  "size",
-                                  e.target.value,
-                                )
-                              }
-                            />
-                            <input
-                              type="number"
-                              inputMode="numeric"
-                              className={`${productGalleryStyles.sizePriceInput} ${AdminRemainingStyles.shared.schemeDark}`}
-                              value={s.price}
-                              onChange={(e) =>
-                                updateVariant(
-                                  "size",
-                                  s.id,
-                                  "price",
-                                  e.target.value,
-                                )
-                              }
-                            />
-                            <div className={AdminRemainingStyles.listProducts.sizeRemoveRow}>
-                              <button
-                                onClick={() => removeVariant("size", s.id)}
-                                className={productGalleryStyles.removeButton}
-                                title="Remove size"
-                              >
-                                <Trash className={AdminRemainingStyles.listProducts.smallDeleteIcon} />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className={AdminRemainingStyles.listProducts.marginTop}>
-                        <div className={AdminRemainingStyles.listProducts.colorGrid}>
-                          <h4 className={AdminRemainingStyles.listProducts.availableColors}>Available Colours</h4>
-                          <button
-                            onClick={() => addVariant("color")}
-                            className={productGalleryStyles.addVariantButton}
-                          >
-                            <Plus className={AdminRemainingStyles.listProducts.icon4} /> Add Colour
-                          </button>
-                        </div>
-
-                        <div className={AdminRemainingStyles.listProducts.colorList}>
-                          {(editing.colors || []).map((c, i) => (
-                            <div
-                              key={i}
-                              className={`${productGalleryStyles.colorItemContainer} ${AdminRemainingStyles.shared.flexWrap}`}
-                            >
-                              <input
-                                value={getColorName(c)}
-                                onChange={(e) =>
-                                  updateVariant(
-                                    "color",
-                                    i,
-                                    null,
-                                    e.target.value,
-                                  )
-                                }
-                                className={productGalleryStyles.colorInput}
-                              />
-                              {getColorImage(c) && (
-                                <img
-                                  src={getColorImage(c)}
-                                  alt={`${getColorName(c) || "Colour"} preview`}
-                                  className={AdminRemainingStyles.listProducts.colorImage}
-                                />
-                              )}
-                              <label className={AdminRemainingStyles.listProducts.colorUploadLabel}>
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  onChange={(e) =>
-                                    updateColorImage(i, e.target.files?.[0])
-                                  }
-                                  className={AdminRemainingStyles.addAccessories.hidden}
-                                />
-                                {getColorImage(c)
-                                  ? "Replace image"
-                                  : "Upload image"}
-                              </label>
-
-                              <button
-                                onClick={() => removeVariant("color", i)}
-                                className={productGalleryStyles.removeButton}
-                                title="Remove colour"
-                              >
-                                <Trash className={AdminRemainingStyles.listProducts.smallDeleteIcon} />
-                              </button>
-                            </div>
-                          ))}
-
-                          {(editing.colors || []).length === 0 && (
-                            <div className={AdminRemainingStyles.listProducts.mutedTextSmall}>
-                              No colours — add some.
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {editing.group === "clothing" && (
-                    <div
-                      className={productGalleryStyles.variantSectionContainer}
-                    >
-                      <div
-                        className={productGalleryStyles.variantSectionHeader}
-                      >
-                        <h3
-                          className={productGalleryStyles.variantSectionTitle}
-                        >
-                          Sizes & Prices
-                        </h3>
-                        <div className={AdminRemainingStyles.listProducts.addButtonRow}>
-                          <button
-                            onClick={() => addVariant("size")}
-                            className={productGalleryStyles.addVariantButton}
-                          >
-                            <Plus className={AdminRemainingStyles.listProducts.icon4} /> Add Size
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className={AdminRemainingStyles.listProducts.variantsGrid}>
-                        {(editing.sizes || []).map((s) => (
-                          <div
-                            key={s.id}
-                            className={productGalleryStyles.sizeItemGrid}
-                          >
-                            <input
-                              className={AdminRemainingStyles.listProducts.sizeInput}
-                              value={s.size}
-                              placeholder="Size (S, M, L, 42...)"
-                              onChange={(e) =>
-                                updateVariant(
-                                  "size",
-                                  s.id,
-                                  "size",
-                                  e.target.value,
-                                )
-                              }
-                            />
-
-                            <input
-                              type="number"
-                              inputMode="numeric"
-                              className={AdminRemainingStyles.listProducts.priceInput}
-                              placeholder="₹"
-                              value={s.price}
-                              onChange={(e) =>
-                                updateVariant(
-                                  "size",
-                                  s.id,
-                                  "price",
-                                  e.target.value,
-                                )
-                              }
-                            />
-
-                            <div className={AdminRemainingStyles.listProducts.colorRemoveRow}>
-                              <button
-                                onClick={() => removeVariant("size", s.id)}
-                                className={AdminRemainingStyles.listProducts.removeVariant}
-                                title="Delete size"
-                              >
-                                <Trash className={AdminRemainingStyles.listProducts.tinyImageDeleteIcon} />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      {(editing.sizes || []).length === 0 && (
-                        <div className={AdminRemainingStyles.listProducts.mutedTextSmall}>
-                          No sizes — add some.
-                        </div>
-                      )}
-
-                      <div className={AdminRemainingStyles.listProducts.marginTop}>
-                        <div className={AdminRemainingStyles.listProducts.colorGrid}>
-                          <h4 className={AdminRemainingStyles.listProducts.availableColors}>Available Colours</h4>
-                          <button
-                            onClick={() => addVariant("color")}
-                            className={productGalleryStyles.addVariantButton}
-                          >
-                            <Plus className={AdminRemainingStyles.listProducts.icon4} /> Add Colour
-                          </button>
-                        </div>
-
-                        <div className={AdminRemainingStyles.listProducts.colorList}>
-                          {(editing.colors || []).map((c, i) => (
-                            <div
-                              key={i}
-                              className={`${productGalleryStyles.colorItemContainer} ${AdminRemainingStyles.shared.flexWrap}`}
-                            >
-                              <input
-                                value={getColorName(c)}
-                                onChange={(e) =>
-                                  updateVariant(
-                                    "color",
-                                    i,
-                                    null,
-                                    e.target.value,
-                                  )
-                                }
-                                className={productGalleryStyles.colorInput}
-                              />
-                              {getColorImage(c) && (
-                                <img
-                                  src={getColorImage(c)}
-                                  alt={`${getColorName(c) || "Colour"} preview`}
-                                  className={AdminRemainingStyles.listProducts.colorImage}
-                                />
-                              )}
-                              <label className={AdminRemainingStyles.listProducts.colorUploadLabel}>
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  onChange={(e) =>
-                                    updateColorImage(i, e.target.files?.[0])
-                                  }
-                                  className={AdminRemainingStyles.addAccessories.hidden}
-                                />
-                                {getColorImage(c)
-                                  ? "Replace image"
-                                  : "Upload image"}
-                              </label>
-
-                              <button
-                                onClick={() => removeVariant("color", i)}
-                                className={productGalleryStyles.removeButton}
-                                title="Remove colour"
-                              >
-                                <Trash className={AdminRemainingStyles.listProducts.smallDeleteIcon} />
-                              </button>
-                            </div>
-                          ))}
-
-                          {(editing.colors || []).length === 0 && (
-                            <div className={AdminRemainingStyles.listProducts.mutedTextSmall}>
-                              No colours — add some.
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className={productGalleryStyles.modalFooter}>
-                  <button
-                    onClick={() => {
-                      setShowModal(false);
-                      setEditing(null);
-                      setImagePreview(null);
-                    }}
-                    className={productGalleryStyles.cancelButton}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={handleSave}
-                    disabled={isSaving}
-                    className={productGalleryStyles.saveButton}
-                  >
-                    {isSaving ? (
-                      <>
-                        <Loader2 className={AdminRemainingStyles.listProducts.smallSpinner} />
-                        Saving...
-                      </>
-                    ) : (
-                      "Save Changes"
-                    )}
-                  </button>
-                </div>
-              </div>
+            <div className="inline-flex rounded-lg border border-[#2A2F39] bg-[#0D0F13] p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode("grid")}
+                aria-label="Grid view"
+                className={`flex h-8 w-8 items-center justify-center rounded-md transition-colors ${
+                  viewMode === "grid"
+                    ? "bg-[#1D2129] text-[#CDB08A]"
+                    : "text-[#9B9EA8] hover:text-[#ECE8E0]"
+                }`}
+              >
+                <LayoutGrid className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                aria-label="Table view"
+                className={`flex h-8 w-8 items-center justify-center rounded-md transition-colors ${
+                  viewMode === "list"
+                    ? "bg-[#1D2129] text-[#CDB08A]"
+                    : "text-[#9B9EA8] hover:text-[#ECE8E0]"
+                }`}
+              >
+                <List className="h-4 w-4" />
+              </button>
             </div>
           </div>
-        )}
-
-        <style jsx global>{`
-          @keyframes slideIn {
-            from {
-              transform: translateX(100%);
-              opacity: 0;
-            }
-            to {
-              transform: translateX(0);
-              opacity: 1;
-            }
-          }
-          .animate-slideIn {
-            animation: slideIn 0.3s ease-out;
-          }
-          .line-clamp-1 {
-            overflow: hidden;
-            display: -webkit-box;
-            -webkit-box-orient: vertical;
-            -webkit-line-clamp: 1;
-          }
-          .line-clamp-2 {
-            overflow: hidden;
-            display: -webkit-box;
-            -webkit-box-orient: vertical;
-            -webkit-line-clamp: 2;
-          }
-
-          .animated-border {
-            border: 1px solid rgba(255, 255, 255, 0.03);
-            transition:
-              box-shadow 300ms ease,
-              border-color 300ms ease,
-              transform 200ms ease;
-          }
-          .animated-border:hover {
-            border-color: rgba(255, 255, 255, 0.16);
-            box-shadow:
-              0 6px 18px rgba(255, 255, 255, 0.03),
-              0 0 30px rgba(255, 255, 255, 0.02) inset;
-            transform: translateY(-3px);
-          }
-          @keyframes borderPulse {
-            0% {
-              box-shadow: 0 0 0 rgba(255, 255, 255, 0);
-            }
-            50% {
-              box-shadow: 0 0 12px rgba(255, 255, 255, 0.02);
-            }
-            100% {
-              box-shadow: 0 0 0 rgba(255, 255, 255, 0);
-            }
-          }
-          .animated-border:focus-within,
-          .animated-border[aria-expanded="true"] {
-            animation: borderPulse 3s ease-in-out infinite;
-            border-color: rgba(255, 255, 255, 0.12);
-          }
-
-          /* Amount fields are edited as plain text/numeric inputs, without browser steppers. */
-          input[type="number"]::-webkit-outer-spin-button,
-          input[type="number"]::-webkit-inner-spin-button {
-            -webkit-appearance: none;
-            margin: 0;
-          }
-          input[type="number"] {
-            -moz-appearance: textfield;
-            appearance: textfield;
-          }
-
-          .bg-linear-to-br {
-            background-image: linear-gradient(
-              135deg,
-              rgba(17, 17, 17, 1) 0%,
-              rgba(7, 7, 7, 1) 100%
-            );
-          }
-
-          button:focus {
-            outline: 2px solid rgba(255, 255, 255, 0.06);
-            outline-offset: 2px;
-          }
-
-          .transform-gpu {
-            transform: translateZ(0);
-          }
-        `}</style>
+        </div>
       </div>
-    </>
+
+      {/* Product Listing */}
+      {isLoading ? (
+        viewMode === "grid" ? (
+          <GridCardSkeleton count={8} />
+        ) : (
+          <TableSkeleton rows={6} />
+        )
+      ) : error ? (
+        <ErrorState message={error} onRetry={loadProducts} />
+      ) : paginated.length === 0 ? (
+        <EmptyState
+          icon={Package}
+          title="No matching products"
+          description="Try clearing your search or category filters."
+          action={
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="min-h-10 rounded-lg border border-[#2A2F39] bg-[#1D2129] px-4 py-2 text-sm font-medium text-[#ECE8E0] hover:border-[#CDB08A]"
+            >
+              Clear Filters
+            </button>
+          }
+        />
+      ) : viewMode === "grid" ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {paginated.map((product) => {
+              const startingPrice = getStartingPrice(product);
+              const variantCount =
+                product.group === "grooming"
+                  ? product.volumes?.length || 0
+                  : product.sizes?.length || 0;
+              return (
+                <article
+                  key={product.id}
+                  className="group flex flex-col overflow-hidden rounded-xl border border-[#2A2F39] bg-[#15181E] transition-all hover:border-[#CDB08A]/45"
+                >
+                  <div className="relative aspect-[4/3] overflow-hidden border-b border-[#2A2F39] bg-[#E6E2DA] p-3">
+                    {product.image ? (
+                      <img
+                        src={product.image}
+                        alt={product.name}
+                        loading="lazy"
+                        className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                    ) : (
+                      <div className="flex h-full flex-col items-center justify-center gap-1 text-xs text-[#9B9EA8]">
+                        <ImageOff className="h-5 w-5" />
+                        <span>No image</span>
+                      </div>
+                    )}
+                    <span className="absolute left-3 top-3 rounded-full border border-[#2A2F39] bg-[#0D0F13]/85 px-2.5 py-1 text-[11px] font-medium text-[#ECE8E0] backdrop-blur-sm">
+                      {getProductGroupLabel(product.group)}
+                    </span>
+                    <span className="absolute right-3 top-3 rounded-full border border-[#2A2F39] bg-[#0D0F13]/85 px-2.5 py-1 text-[11px] capitalize text-[#CDB08A] backdrop-blur-sm">
+                      {product.gender}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-1 flex-col justify-between p-4">
+                    <div>
+                      <p className="text-[11px] uppercase tracking-wider text-[#9B9EA8]">
+                        {product.brand || "NagoMD"} • {product.category}
+                      </p>
+                      <h3 className="mt-1 line-clamp-1 text-base font-medium text-[#ECE8E0]">
+                        {product.name}
+                      </h3>
+                      <div className="mt-2 flex items-center justify-between text-xs">
+                        <span className="text-sm font-semibold tabular-nums text-[#5FB38A]">
+                          From {formatCurrency(startingPrice)}
+                        </span>
+                        <span className="text-[#9B9EA8]">
+                          {variantCount}{" "}
+                          {product.group === "grooming" ? "volumes" : "sizes"}
+                          {product.colors?.some((c) => getColorName(c))
+                            ? ` • ${product.colors.length} colours`
+                            : ""}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex items-center gap-2 border-t border-[#2A2F39] pt-3">
+                      <button
+                        type="button"
+                        onClick={() => setViewTarget(product)}
+                        className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#2A2F39] bg-[#1D2129] text-xs font-medium text-[#ECE8E0] hover:border-[#6E9BD8]/50"
+                      >
+                        <Eye className="h-3.5 w-3.5 text-[#6E9BD8]" />
+                        View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditTarget(product)}
+                        className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#2A2F39] bg-[#1D2129] text-xs font-medium text-[#ECE8E0] hover:border-[#CDB08A]/50"
+                      >
+                        <Edit3 className="h-3.5 w-3.5 text-[#CDB08A]" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(product)}
+                        aria-label={`Delete ${product.name}`}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E0626B]/30 bg-[#E0626B]/10 text-[#E0626B] hover:bg-[#E0626B]/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          <div className="rounded-xl border border-[#2A2F39] bg-[#15181E]">
+            <Pagination
+              page={safePage}
+              totalPages={totalPages}
+              totalItems={filtered.length}
+              pageSize={pageSize}
+              onPageChange={setPage}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-[#2A2F39] bg-[#15181E]">
+          <div className="dashboard-scroll overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-[#2A2F39] bg-[#0D0F13]/70 text-[11px] font-semibold uppercase tracking-wider text-[#9B9EA8]">
+                <tr>
+                  <th className="px-5 py-3.5">Product</th>
+                  <th className="px-4 py-3.5">Group</th>
+                  <th className="px-4 py-3.5">Category</th>
+                  <th className="px-4 py-3.5">Gender</th>
+                  <th className="px-4 py-3.5">Starting Price</th>
+                  <th className="px-4 py-3.5">Variants</th>
+                  <th className="px-5 py-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#2A2F39]">
+                {paginated.map((product) => (
+                  <tr
+                    key={product.id}
+                    className="transition-colors hover:bg-[#1D2129]/60"
+                  >
+                    <td className="px-5 py-3.5">
+                      <div className="flex items-center gap-3">
+                        {product.image ? (
+                          <img
+                            src={product.image}
+                            alt={product.name}
+                            className="h-11 w-11 shrink-0 rounded-lg border border-[#2A2F39] bg-[#E6E2DA] object-contain p-1"
+                          />
+                        ) : (
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[#2A2F39] bg-[#1D2129] text-xs text-[#9B9EA8]">
+                            —
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-[#ECE8E0]">
+                            {product.name}
+                          </p>
+                          <p className="truncate text-xs text-[#9B9EA8]">
+                            {product.brand || "NagoMD"}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3.5 text-[#ECE8E0]">
+                      {getProductGroupLabel(product.group)}
+                    </td>
+                    <td className="px-4 py-3.5 capitalize text-[#ECE8E0]">
+                      {product.category}
+                    </td>
+                    <td className="px-4 py-3.5 capitalize text-[#9B9EA8]">
+                      {product.gender}
+                    </td>
+                    <td className="px-4 py-3.5 font-semibold tabular-nums text-[#5FB38A]">
+                      {formatCurrency(getStartingPrice(product))}
+                    </td>
+                    <td className="px-4 py-3.5 text-xs text-[#9B9EA8]">
+                      {product.group === "grooming"
+                        ? `${product.volumes?.length || 0} volumes`
+                        : `${product.sizes?.length || 0} sizes • ${product.colors?.length || 0} colours`}
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setViewTarget(product)}
+                          aria-label={`View ${product.name}`}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#2A2F39] bg-[#1D2129] text-[#6E9BD8]"
+                        >
+                          <Eye className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditTarget(product)}
+                          aria-label={`Edit ${product.name}`}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#2A2F39] bg-[#1D2129] text-[#CDB08A]"
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(product)}
+                          aria-label={`Delete ${product.name}`}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E0626B]/30 bg-[#E0626B]/10 text-[#E0626B]"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <Pagination
+            page={safePage}
+            totalPages={totalPages}
+            totalItems={filtered.length}
+            pageSize={pageSize}
+            onPageChange={setPage}
+          />
+        </div>
+      )}
+
+      <ProductViewModal
+        product={viewTarget}
+        onClose={() => setViewTarget(null)}
+        onEdit={(p) => setEditTarget(p)}
+      />
+
+      <ProductEditModal
+        product={editTarget}
+        onClose={() => setEditTarget(null)}
+        onSaved={loadProducts}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        variant="danger"
+        title={`Delete ${deleteTarget?.name || "product"}?`}
+        description="This permanently removes the product from PostgreSQL and updates the customer storefront."
+        confirmLabel="Delete Product"
+        loading={deleting}
+        onCancel={() => !deleting && setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
+    </div>
   );
 }
