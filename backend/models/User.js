@@ -107,3 +107,74 @@ export async function resetUserPassword(id, newPassword) {
 
   return rows[0] || null;
 }
+
+export async function updateUserProfile(id, { name, email }) {
+  const { rows } = await query(
+    `UPDATE users
+        SET name = COALESCE($2, name),
+            email = COALESCE($3, email),
+            updated_at = NOW()
+      WHERE id = $1
+      RETURNING *`,
+    [
+      id,
+      name != null ? String(name).trim() : null,
+      email != null ? String(email).trim().toLowerCase() : null,
+    ],
+  );
+
+  return rows[0] || null;
+}
+
+export async function listUsersWithStats() {
+  const { rows } = await query(
+    `SELECT u.id,
+            u.name,
+            u.email,
+            u.role,
+            u.created_at,
+            u.updated_at,
+            COUNT(o.id)::int AS order_count,
+            COALESCE(
+              SUM(CASE WHEN o.order_status <> 'Cancelled' THEN o.total_amount ELSE 0 END),
+              0
+            )::numeric(12, 2) AS total_spent,
+            MAX(o.created_at) AS last_order_at
+       FROM users u
+       LEFT JOIN orders o ON o.user_id = u.id
+      GROUP BY u.id
+      ORDER BY u.created_at DESC`,
+  );
+
+  return rows.map((row) => ({
+    ...toPublicUser(row),
+    orderCount: Number(row.order_count || 0),
+    totalSpent: Number(row.total_spent || 0),
+    lastOrderAt: row.last_order_at || null,
+  }));
+}
+
+export async function updateUserRole(id, role) {
+  const normalizedRole = role === "admin" ? "admin" : "user";
+  const { rows } = await query(
+    `UPDATE users
+        SET role = $2,
+            updated_at = NOW()
+      WHERE id = $1
+      RETURNING *`,
+    [id, normalizedRole],
+  );
+
+  return rows[0] || null;
+}
+
+export async function deleteUserById(id) {
+  const { rows } = await query(
+    `DELETE FROM users
+      WHERE id = $1
+      RETURNING id, name, email, role`,
+    [id],
+  );
+
+  return rows[0] || null;
+}
