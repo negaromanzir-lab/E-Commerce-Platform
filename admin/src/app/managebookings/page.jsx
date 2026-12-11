@@ -1,875 +1,289 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Navbar from "@/components/Navbar";
-import AdminPageBackground from "@/components/AdminPageBackground";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import toast from "react-hot-toast";
 import {
-  CheckCircle,
-  CreditCard,
-  Eye,
-  Package as PackageIcon,
-  Phone,
-  MapPin,
-  Search,
-  Trash2,
-  TruckElectric,
-  User,
-  Wallet,
-  X,
-  XCircle,
+  CheckCircle2,
+  Clock,
+  IndianRupee,
+  RefreshCw,
+  ShoppingBag,
+  Truck,
 } from "lucide-react";
-import {
-  dashboardStyles,
-  AdminRemainingStyles,
-} from "@/app/styles/dummyStyles";
+
 import { api } from "@/lib/api";
 import {
-  getAvailableStatusOptions,
   getOrderStatusLabel,
   getOrderTotal,
-  matchesOrderStatusFilter,
   toDisplayOrder,
 } from "@/lib/orders";
-import { statusFlow } from "@/dummyData";
+import { formatCurrency } from "@/lib/utilities";
+import StatCard from "@/components/dashboard/StatCard";
+import OrderDetailModal from "@/components/orders/OrderDetailModal";
+import OrdersTable from "@/components/orders/OrdersTable";
+import ConfirmDialog from "@/components/shared/ConfirmDialog";
+import { StatCardSkeleton } from "@/components/shared/LoadingSkeleton";
 
-export default function ManageBookings() {
+export default function ManageBookingsPage() {
   const [orders, setOrders] = useState([]);
-  const [ordersLoading, setOrdersLoading] = useState(true);
-  const [ordersError, setOrdersError] = useState("");
-  const loadOrders = async () => {
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const [pendingAction, setPendingAction] = useState(null);
+  const [selectedOrder, setSelectedOrder] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [initialQuery] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return new URLSearchParams(window.location.search).get("q") || "";
+  });
+
+  const loadOrders = useCallback(async (isManual = false) => {
+    if (isManual) setRefreshing(true);
     try {
-      const result = await api("/orders");
-      setOrders(result.orders.map(toDisplayOrder));
-      setOrdersError("");
-    } catch (error) {
-      console.warn("Failed to load orders:", error?.message || error);
-      setOrdersError(
-        error?.message ||
-          "Orders could not load. Check the connection and try again.",
+      const response = await api("/orders");
+      const displayOrders = (response?.orders || [])
+        .map(toDisplayOrder)
+        .filter(Boolean);
+      setOrders(displayOrders);
+      setError("");
+    } catch (err) {
+      setError(
+        err?.message || "Could not load orders. Please verify the backend.",
       );
     } finally {
-      setOrdersLoading(false);
+      setLoading(false);
+      setRefreshing(false);
     }
-  };
-  useEffect(() => {
-    const initialLoad = window.setTimeout(loadOrders, 0);
-    const refresh = window.setInterval(loadOrders, 15000);
-    return () => {
-      window.clearTimeout(initialLoad);
-      window.clearInterval(refresh);
-    };
   }, []);
-  const [selectedStatus, setSelectedStatus] = useState("All");
-  const [searchTerm, setSearchTerm] = useState("");
-  const [selectedOrder, setSelectedOrder] = useState(null);
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [cancelTarget, setCancelTarget] = useState(null);
-  const [toast, setToast] = useState(null);
 
-  const formatPrice = (price) =>
-    new Intl.NumberFormat("en-IN", {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(price);
+  useEffect(() => {
+    loadOrders(false);
+    const timer = window.setInterval(() => loadOrders(false), 15000);
+    return () => window.clearInterval(timer);
+  }, [loadOrders]);
 
-  const normalizedSearch = searchTerm.trim().toLowerCase();
-  const filteredOrders = orders.filter((order) => {
-    const matchesStatus = matchesOrderStatusFilter(
-      order.orderStatus,
-      selectedStatus,
-    );
-    const matchesSearch =
-      normalizedSearch === "" ||
-      String(order.displayId).toLowerCase().includes(normalizedSearch) ||
-      order.customer.name.toLowerCase().includes(normalizedSearch) ||
-      order.customer.mobile.includes(normalizedSearch);
+  const metrics = useMemo(() => {
+    let active = 0;
+    let delivered = 0;
+    let pendingPlaced = 0;
+    let cancelled = 0;
+    let totalValue = 0;
 
-    return matchesStatus && matchesSearch;
-  });
+    orders.forEach((order) => {
+      const total = getOrderTotal(order, false);
+      if (order.orderStatus !== "Cancelled") {
+        totalValue += total;
+      }
+      if (order.orderStatus === "Delivered") {
+        delivered += 1;
+      } else if (order.orderStatus === "Cancelled") {
+        cancelled += 1;
+      } else {
+        active += 1;
+      }
+      if (order.orderStatus === "Order Placed") {
+        pendingPlaced += 1;
+      }
+    });
 
-  const displayedOrders = [...filteredOrders].sort((a, b) => {
-    const da = new Date(a.date || 0).getTime();
-    const db = new Date(b.date || 0).getTime();
-    return db - da;
-  });
-
-  const getStatusIcon = (status) => {
-    switch (status) {
-      case "Delivered":
-      case "Order Confirmed":
-      case "Confirmed":
-        return <CheckCircle className={dashboardStyles.statusIcon} />;
-      case "Cancelled":
-        return <XCircle className={dashboardStyles.statusIcon} />;
-      case "Shipped / Dispatched":
-      case "Out for Delivery":
-      case "Shipped":
-        return <TruckElectric className={dashboardStyles.statusIcon} />;
-      case "Order Placed":
-      case "Processing / Being Prepared":
-      case "Ready for Pickup":
-      default:
-        return <PackageIcon className={dashboardStyles.statusIcon} />;
-    }
-  };
+    return {
+      total: orders.length,
+      active,
+      delivered,
+      pendingPlaced,
+      cancelled,
+      totalValue,
+    };
+  }, [orders]);
 
   const handleStatusChange = async (orderId, newStatus, confirmed = false) => {
     if (newStatus === "Cancelled" && !confirmed) {
-      setCancelTarget(
-        orders.find((order) => order.id === orderId) || { id: orderId },
-      );
+      const target = orders.find((o) => o.id === orderId);
+      setCancelTarget(target || { id: orderId, displayId: orderId });
       return;
     }
+
+    setPendingAction(`status-${orderId}`);
     try {
       await api(`/orders/status/${orderId}`, {
         method: "PUT",
         body: JSON.stringify({ orderStatus: newStatus }),
       });
-    } catch (error) {
-      console.error(error);
-      return;
-    }
-    setOrders((prev) =>
-      prev.map((order) =>
-        order.id === orderId
+
+      setOrders((prev) =>
+        prev.map((order) =>
+          order.id === orderId
+            ? {
+                ...order,
+                orderStatus: newStatus,
+                paymentState:
+                  newStatus === "Delivered" && order.paymentMethod === "COD"
+                    ? "Paid"
+                    : order.paymentState,
+              }
+            : order,
+        ),
+      );
+      setSelectedOrder((prev) =>
+        prev && prev.id === orderId
           ? {
-              ...order,
+              ...prev,
               orderStatus: newStatus,
               paymentState:
-                newStatus === "Delivered" && order.paymentMethod === "COD"
+                newStatus === "Delivered" && prev.paymentMethod === "COD"
                   ? "Paid"
-                  : order.paymentState,
+                  : prev.paymentState,
             }
-          : order,
-      ),
-    );
-    setToast({
-      message: `Order status updated to ${getOrderStatusLabel(newStatus)}.`,
-      type: newStatus === "Cancelled" ? "delete" : "success",
-    });
-    window.setTimeout(() => setToast(null), 3000);
-  };
-
-  const removeOrder = (orderId) => {
-    setDeleteTarget(orders.find((order) => order.id === orderId) || null);
+          : prev,
+      );
+      toast.success(`Order updated to ${getOrderStatusLabel(newStatus)}.`);
+    } catch (err) {
+      toast.error(err?.message || "Could not update order status.");
+    } finally {
+      setPendingAction(null);
+    }
   };
 
   const confirmDeleteOrder = async () => {
     if (!deleteTarget) return;
+    setConfirmBusy(true);
     try {
       await api(`/orders/${deleteTarget.id}`, { method: "DELETE" });
-    } catch (error) {
-      console.error(error);
-      return;
+      setOrders((prev) => prev.filter((o) => o.id !== deleteTarget.id));
+      if (selectedOrder?.id === deleteTarget.id) setSelectedOrder(null);
+      setDeleteTarget(null);
+      toast.success("Order record deleted.");
+    } catch (err) {
+      toast.error(err?.message || "Could not delete order.");
+    } finally {
+      setConfirmBusy(false);
     }
-    setOrders((prev) => prev.filter((order) => order.id !== deleteTarget.id));
-    setSelectedOrder(null);
-    setDeleteTarget(null);
-    setToast({ message: "Order deleted successfully", type: "delete" });
-    window.setTimeout(() => setToast(null), 3000);
   };
 
-  useEffect(() => {
-    const handleEscape = (e) => {
-      if (e.key === "Escape") {
-        setSelectedOrder(null);
-        setDeleteTarget(null);
-      }
-    };
-
-    document.addEventListener("keydown", handleEscape);
-    return () => document.removeEventListener("keydown", handleEscape);
-  }, []);
-
   return (
-    <>
-      <Navbar />
-      <AdminPageBackground />
-      <div className={dashboardStyles.pageContainer}>
-        {toast && (
-          <div className={dashboardStyles.toastContainer}>
-            {" "}
-            <div
-              className={dashboardStyles.toast(toast.type)}
-              role="status"
-              aria-live="polite"
-            >
-              <span
-                className={dashboardStyles.toastIconWrap(toast.type)}
-                aria-hidden="true"
-              >
-                {toast.type === "delete" ? (
-                  <Trash2 className={AdminRemainingStyles.dashboard.icon5} />
-                ) : (
-                  <CheckCircle
-                    className={AdminRemainingStyles.dashboard.icon5}
-                  />
-                )}
-              </span>
-              <div className={AdminRemainingStyles.orders.inlineMessage}>
-                {toast.message}
-              </div>
-              <button
-                onClick={() => setToast(null)}
-                className={dashboardStyles.toastCloseButton}
-                aria-label="Close notification"
-              >
-                ×
-              </button>
-            </div>
-          </div>
-        )}
-        {deleteTarget && (
-          <div className={dashboardStyles.deleteConfirmContainer}>
-            <div className={dashboardStyles.deleteConfirmCard}>
-              <span className={dashboardStyles.deleteConfirmIconWrap}>
-                <Trash2 className={AdminRemainingStyles.dashboard.icon5} />
-              </span>
-              <div className={AdminRemainingStyles.dashboard.flexibleContent}>
-                <div className={dashboardStyles.deleteConfirmTitle}>
-                  Delete order {deleteTarget.displayId || deleteTarget.id}?
-                </div>
-                <div className={dashboardStyles.deleteConfirmText}>
-                  This removes {deleteTarget.customer.name}&apos;s order from
-                  the list.
-                </div>
-                <div className={dashboardStyles.deleteConfirmActions}>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(null)}
-                    className={dashboardStyles.deleteCancelButton}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={confirmDeleteOrder}
-                    className={dashboardStyles.deleteConfirmButton}
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                className={dashboardStyles.deleteConfirmClose}
-                aria-label="Close delete confirmation"
-              >
-                <X className={AdminRemainingStyles.dashboard.icon4} />
-              </button>
-            </div>
-          </div>
-        )}
-        {cancelTarget && (
-          <div className={dashboardStyles.deleteConfirmContainer}>
-            <div className={dashboardStyles.deleteConfirmCard}>
-              <span className={dashboardStyles.deleteConfirmIconWrap}>
-                <XCircle className={AdminRemainingStyles.dashboard.icon5} />
-              </span>
-              <div className={AdminRemainingStyles.dashboard.flexibleContent}>
-                <div className={dashboardStyles.deleteConfirmTitle}>
-                  Cancel order {cancelTarget.displayId || cancelTarget.id}?
-                </div>
-                <div className={dashboardStyles.deleteConfirmText}>
-                  This action changes the order status to cancelled.
-                </div>
-                <div className={dashboardStyles.deleteConfirmActions}>
-                  <button
-                    type="button"
-                    onClick={() => setCancelTarget(null)}
-                    className={dashboardStyles.deleteCancelButton}
-                  >
-                    Keep order
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleStatusChange(cancelTarget.id, "Cancelled", true);
-                      setCancelTarget(null);
-                    }}
-                    className={dashboardStyles.deleteConfirmButton}
-                  >
-                    Confirm cancel
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {selectedOrder && (
-          <div className={dashboardStyles.modalOverlay}>
-            <div className={dashboardStyles.modalContainer}>
-              <div className={dashboardStyles.modalHeader}>
-                <div className={dashboardStyles.modalTitleContainer}>
-                  <h2 className={dashboardStyles.modalTitle}>
-                    Customer Details
-                  </h2>
-                  <button
-                    onClick={() => setSelectedOrder(null)}
-                    className={dashboardStyles.modalCloseButton}
-                    aria-label="Close modal"
-                  >
-                    <X className={dashboardStyles.modalCloseIcon} />
-                  </button>
-                </div>
-
-                <div className={dashboardStyles.modalSection}>
-                  <div className={dashboardStyles.modalInfoCard}>
-                    <h3 className={dashboardStyles.modalInfoTitle}>
-                      Order Information
-                    </h3>
-                    <div className={dashboardStyles.modalGrid}>
-                      <div>
-                        <p className={dashboardStyles.modalInfoLabel}>
-                          Payment Status
-                        </p>
-                        <div
-                          className={dashboardStyles.paymentBadge(
-                            selectedOrder.paymentStatus,
-                          )}
-                        >
-                          {selectedOrder.paymentStatus === "Online" ? (
-                            <CreditCard
-                              className={dashboardStyles.paymentIcon}
-                            />
-                          ) : (
-                            <Wallet className={dashboardStyles.paymentIcon} />
-                          )}
-                          <span className={dashboardStyles.paymentText}>
-                            {selectedOrder.paymentStatus}
-                          </span>
-                        </div>
-                      </div>
-                      <div>
-                        <p className={dashboardStyles.modalInfoLabel}>
-                          Order ID
-                        </p>
-                        <p className={dashboardStyles.modalInfoValue}>
-                          {selectedOrder.displayId}
-                        </p>
-                      </div>
-                      <div>
-                        <p className={dashboardStyles.modalInfoLabel}>Status</p>
-                        <span
-                          className={`${dashboardStyles.statusIconContainer} ${dashboardStyles.getStatusColor(selectedOrder.orderStatus)}`}
-                        >
-                          {getStatusIcon(selectedOrder.orderStatus)}
-                          {getOrderStatusLabel(selectedOrder.orderStatus)}
-                        </span>
-                      </div>
-                      <div>
-                        <p className={dashboardStyles.modalInfoLabel}>
-                          Total Amount
-                        </p>
-                        <p className={dashboardStyles.modalInfoValue}>
-                          Rs {formatPrice(getOrderTotal(selectedOrder))}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className={dashboardStyles.modalInfoCard}>
-                    <h3 className={dashboardStyles.modalInfoTitle}>
-                      Customer Information
-                    </h3>
-                    <div className={AdminRemainingStyles.orders.detailsStack}>
-                      <div className={dashboardStyles.customerInfoItem}>
-                        <div className={dashboardStyles.customerIconContainer}>
-                          <User
-                            className={dashboardStyles.customerIcon}
-                            style={dashboardStyles.customerNameIcon}
-                          />
-                        </div>
-                        <div>
-                          <p className={dashboardStyles.modalInfoLabel}>
-                            Full Name
-                          </p>
-                          <p className={dashboardStyles.modalInfoValue}>
-                            {selectedOrder.customer.name}
-                          </p>
-                        </div>
-                      </div>
-                      <div className={dashboardStyles.customerInfoItem}>
-                        <div className={dashboardStyles.customerIconContainer}>
-                          <Phone
-                            className={dashboardStyles.customerIcon}
-                            style={dashboardStyles.customerPhoneIcon}
-                          />
-                        </div>
-                        <div>
-                          <p className={dashboardStyles.modalInfoLabel}>
-                            Mobile Number
-                          </p>
-                          <p className={dashboardStyles.modalInfoValue}>
-                            {selectedOrder.customer.mobile}
-                          </p>
-                        </div>
-                      </div>
-                      <div className={dashboardStyles.customerInfoItem}>
-                        <div className={dashboardStyles.customerIconContainer}>
-                          <MapPin
-                            className={dashboardStyles.customerIcon}
-                            style={dashboardStyles.customerAddressIcon}
-                          />
-                        </div>
-                        <div>
-                          <p className={dashboardStyles.modalInfoLabel}>
-                            Address
-                          </p>
-                          <p className={dashboardStyles.modalInfoValue}>
-                            {selectedOrder.customer.address}
-                          </p>
-                          <p
-                            className={
-                              AdminRemainingStyles.dashboard.mutedSubtext
-                            }
-                          >
-                            Pincode: {selectedOrder.customer.pincode}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className={dashboardStyles.productDetailsCard}>
-                    <h3 className={dashboardStyles.modalInfoTitle}>
-                      Product Details
-                    </h3>
-                    <div className={AdminRemainingStyles.orders.productGrid}>
-                      {(selectedOrder.items || []).map((item, index) => (
-                        <div
-                          key={`${item.name}-${index}`}
-                          className={AdminRemainingStyles.orders.itemDetails}
-                        >
-                          {item.image && (
-                            <div
-                              className={dashboardStyles.productImageContainer}
-                            >
-                              <img
-                                src={item.image}
-                                alt={item.name}
-                                className={dashboardStyles.productImage}
-                              />
-                            </div>
-                          )}
-                          <div
-                            className={
-                              AdminRemainingStyles.orders.productContent
-                            }
-                          >
-                            <p
-                              className={
-                                AdminRemainingStyles.orders.productName
-                              }
-                            >
-                              {item.name}
-                            </p>
-                            {item.brand && (
-                              <p
-                                className={
-                                  AdminRemainingStyles.orders.productBrand
-                                }
-                              >
-                                Brand: {item.brand}
-                              </p>
-                            )}
-                            <div
-                              className={
-                                AdminRemainingStyles.orders.productMeta
-                              }
-                            >
-                              {item.size && (
-                                <span>
-                                  <span
-                                    className={
-                                      AdminRemainingStyles.orders.mutedLabel
-                                    }
-                                  >
-                                    Size:
-                                  </span>{" "}
-                                  {item.size}
-                                </span>
-                              )}
-                              {item.color && (
-                                <span>
-                                  <span
-                                    className={
-                                      AdminRemainingStyles.orders.mutedLabel
-                                    }
-                                  >
-                                    Colour:
-                                  </span>{" "}
-                                  {item.color}
-                                </span>
-                              )}
-                              <span>
-                                <span
-                                  className={
-                                    AdminRemainingStyles.orders.mutedLabel
-                                  }
-                                >
-                                  Qty:
-                                </span>{" "}
-                                {item.quantity}
-                              </span>
-                              <span
-                                className={
-                                  AdminRemainingStyles.orders.successValue
-                                }
-                              >
-                                Price: Rs {formatPrice(item.price)}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <div className={dashboardStyles.modalButtonsContainer}>
-                  <button
-                    onClick={() => setSelectedOrder(null)}
-                    className={dashboardStyles.modalCloseBtn}
-                  >
-                    Close
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className={dashboardStyles.headerContainer}>
-          <h1 className={dashboardStyles.headerTitle}>Manage Orders</h1>
-          <p className={dashboardStyles.headerSubtitle}>
-            View and update all customer orders
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 rounded-2xl border border-[#2A2F39] bg-[#15181E] p-6 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-widest text-[#CDB08A]">
+            Fulfillment & Logistics
+          </p>
+          <h1 className="mt-1 font-kaftan text-2xl font-normal tracking-tight text-[#ECE8E0] sm:text-3xl">
+            Orders & Bookings
+          </h1>
+          <p className="mt-1 text-sm text-[#9B9EA8]">
+            Manage customer orders, advance fulfillment stages, verify COD
+            settlements, and inspect item variants.
           </p>
         </div>
 
-        <div className={dashboardStyles.ordersContainer}>
-          <div className={dashboardStyles.ordersHeader}>
-            <div>
-              <h2 className={dashboardStyles.ordersTitle}>All Orders</h2>
-              <p className={dashboardStyles.ordersSubtitle}>
-                Same order controls as dashboard with the full order list
-              </p>
-            </div>
-            <div className={AdminRemainingStyles.orders.searchToolbar}>
-              <div className={AdminRemainingStyles.orders.searchWrap}>
-                <Search className={AdminRemainingStyles.orders.searchIcon} />
-                <input
-                  type="search"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Search name or order id"
-                  className={AdminRemainingStyles.orders.searchInput}
-                  aria-label="Search orders by customer name, order id, or mobile"
-                />
-              </div>
-              <div className={dashboardStyles.filterContainer}>
-                <label className={dashboardStyles.filterLabel}>Filter:</label>
-                <select
-                  value={selectedStatus}
-                  onChange={(e) => setSelectedStatus(e.target.value)}
-                  className={dashboardStyles.filterSelect}
-                  aria-label="Filter orders by status"
-                >
-                  <option value="All">All</option>
-                  {statusFlow.map((status) => (
-                    <option key={status} value={status}>
-                      {status}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {ordersLoading && (
-            <div
-              className={dashboardStyles.orderState}
-              role="status"
-              aria-live="polite"
-            >
-              <div className={dashboardStyles.orderSkeleton} />
-              <p className={AdminRemainingStyles.orders.loadingText}>
-                Loading orders…
-              </p>
-            </div>
+        <div className="flex flex-wrap items-center gap-3">
+          {metrics.pendingPlaced > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#D9A24B]/30 bg-[#D9A24B]/10 px-3 py-2 text-xs font-medium text-[#D9A24B]">
+              <Clock className="h-3.5 w-3.5" />
+              {metrics.pendingPlaced} awaiting confirmation
+            </span>
           )}
-          {!ordersLoading && ordersError && (
-            <div className={dashboardStyles.orderState} role="alert">
-              <h3 className={dashboardStyles.orderStateTitle}>
-                Orders did not load
-              </h3>
-              <p className={dashboardStyles.orderStateText}>{ordersError}</p>
-              <button
-                type="button"
-                onClick={loadOrders}
-                className={dashboardStyles.orderRetryButton}
-              >
-                Try again
-              </button>
-            </div>
-          )}
-          {!ordersLoading && !ordersError && displayedOrders.length === 0 && (
-            <div
-              className={dashboardStyles.orderState}
-              role="status"
-              aria-live="polite"
-            >
-              <h3 className={dashboardStyles.orderStateTitle}>
-                No orders found
-              </h3>
-              <p className={dashboardStyles.orderStateText}>
-                New orders will appear here. Adjust the search or status filter
-                to see other results.
-              </p>
-            </div>
-          )}
-
-          <div
-            className={`${dashboardStyles.mobileOrdersContainer} ${ordersLoading || ordersError || displayedOrders.length === 0 ? AdminRemainingStyles.shared.hidden : ""}`}
+          <button
+            type="button"
+            onClick={() => loadOrders(true)}
+            disabled={refreshing}
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[#2A2F39] bg-[#1D2129] px-4 py-2 text-sm font-medium text-[#ECE8E0] transition-colors hover:border-[#CDB08A] disabled:opacity-60"
           >
-            {displayedOrders.map((order) => {
-              const availableStatusOptions = getAvailableStatusOptions(
-                order.orderStatus,
-              );
-              const isDisabled =
-                order.orderStatus === "Delivered" ||
-                order.orderStatus === "Cancelled";
-
-              return (
-                <div key={order.id} className={dashboardStyles.mobileOrderItem}>
-                  <div className={AdminRemainingStyles.orders.row}>
-                    <div className={dashboardStyles.mobileOrderImageContainer}>
-                      <img
-                        src={order.image}
-                        alt={order.name}
-                        className={dashboardStyles.mobileOrderImage}
-                      />
-                    </div>
-                    <div
-                      className={AdminRemainingStyles.orders.flexibleContent}
-                    >
-                      <div className={dashboardStyles.mobileOrderGrid}>
-                        <div className={AdminRemainingStyles.orders.minWidth}>
-                          <h4 className={dashboardStyles.mobileProductName}>
-                            {order.customer.name}
-                          </h4>
-                          <p className={dashboardStyles.mobileProductBrand}>
-                            Order {order.displayId || order.id}
-                          </p>
-                        </div>
-                        <div className={AdminRemainingStyles.orders.detailGrid}>
-                          <div
-                            className={dashboardStyles.paymentStatus(
-                              order.paymentStatus,
-                            )}
-                          >
-                            {order.paymentStatus}
-                          </div>
-                          <select
-                            value=""
-                            onChange={(e) => {
-                              if (e.target.value) {
-                                handleStatusChange(order.id, e.target.value);
-                              }
-                            }}
-                            disabled={
-                              isDisabled || availableStatusOptions.length === 0
-                            }
-                            className={dashboardStyles.mobileStatusSelect}
-                            aria-label={`Change status for order ${order.id}`}
-                          >
-                            <option value="">Change status</option>
-                            {availableStatusOptions.map((status) => (
-                              <option key={status} value={status}>
-                                {status}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-
-                      <div className={dashboardStyles.mobileDetailsGrid}>
-                        <div className={AdminRemainingStyles.orders.column}>
-                          <span className={dashboardStyles.mobileDetailLabel}>
-                            Total Payment
-                          </span>
-                          <span className={dashboardStyles.mobileDetailValue}>
-                            Rs {formatPrice(getOrderTotal(order))}
-                          </span>
-                        </div>
-                        <div className={AdminRemainingStyles.orders.column}>
-                          <span className={dashboardStyles.mobileDetailLabel}>
-                            Payment
-                          </span>
-                          <span className={dashboardStyles.mobileDetailValue}>
-                            {order.paymentStatus}
-                          </span>
-                        </div>
-                        <div className={AdminRemainingStyles.orders.column}>
-                          <span className={dashboardStyles.mobileDetailLabel}>
-                            Customer
-                          </span>
-                          <span className={dashboardStyles.mobileDetailValue}>
-                            {order.customer.mobile}
-                          </span>
-                        </div>
-                        <div className={AdminRemainingStyles.orders.column}>
-                          <span className={dashboardStyles.mobileDetailLabel}>
-                            Status
-                          </span>
-                          <span
-                            className={`${AdminRemainingStyles.shared.statusBadgePrefix} ${dashboardStyles.getStatusColor(order.orderStatus)} ${AdminRemainingStyles.shared.statusBadgeSuffix}`}
-                          >
-                            {getOrderStatusLabel(order.orderStatus)}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className={dashboardStyles.mobileActions}>
-                        <button
-                          onClick={() => setSelectedOrder(order)}
-                          className={dashboardStyles.mobileViewButton}
-                        >
-                          View
-                        </button>
-                        <button
-                          onClick={() => removeOrder(order.id)}
-                          className={dashboardStyles.mobileDeleteButton}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div
-            className={`${dashboardStyles.desktopTable} ${ordersLoading || ordersError || displayedOrders.length === 0 ? AdminRemainingStyles.shared.hidden : ""}`}
-          >
-            <table className={dashboardStyles.table}>
-              <thead>
-                <tr className={dashboardStyles.tableHeader}>
-                  <th className={dashboardStyles.tableHeaderCell}>CUSTOMER</th>
-                  <th className={dashboardStyles.tableHeaderCell}>ORDER ID</th>
-                  <th className={dashboardStyles.tableHeaderCell}>
-                    TOTAL PAYMENT
-                  </th>
-                  <th className={dashboardStyles.tableHeaderCell}>PAYMENT</th>
-                  <th className={dashboardStyles.tableHeaderCell}>STATUS</th>
-                  <th className={dashboardStyles.tableHeaderCell}>ACTIONS</th>
-                </tr>
-              </thead>
-              <tbody>
-                {displayedOrders.map((order) => {
-                  const availableStatusOptions = getAvailableStatusOptions(
-                    order.orderStatus,
-                  );
-                  const isDisabled =
-                    order.orderStatus === "Delivered" ||
-                    order.orderStatus === "Cancelled";
-
-                  return (
-                    <tr
-                      key={order.id}
-                      className={dashboardStyles.tableRow}
-                      data-order-row
-                    >
-                      <td className={dashboardStyles.productCell}>
-                        <div>
-                          <h4 className={dashboardStyles.productName}>
-                            {order.customer.name}
-                          </h4>
-                          <p className={dashboardStyles.productBrand}>
-                            {order.customer.mobile}
-                          </p>
-                        </div>
-                      </td>
-                      <td className={dashboardStyles.pricingCell}>
-                        <div className={dashboardStyles.orderIdValue}>
-                          {order.displayId || order.id}
-                        </div>
-                      </td>
-                      <td className={dashboardStyles.pricingCell}>
-                        <div className={dashboardStyles.pricingValue}>
-                          Rs {formatPrice(getOrderTotal(order))}
-                        </div>
-                      </td>
-                      <td className={dashboardStyles.paymentCell}>
-                        <div
-                          className={dashboardStyles.paymentBadge(
-                            order.paymentStatus,
-                          )}
-                        >
-                          {order.paymentStatus === "Online" ? (
-                            <CreditCard
-                              className={dashboardStyles.paymentIcon}
-                            />
-                          ) : (
-                            <Wallet className={dashboardStyles.paymentIcon} />
-                          )}
-                          <span className={dashboardStyles.paymentText}>
-                            {order.paymentStatus}
-                          </span>
-                        </div>
-                      </td>
-                      <td className={dashboardStyles.statusCell}>
-                        <select
-                          value={order.orderStatus}
-                          onChange={(event) =>
-                            handleStatusChange(order.id, event.target.value)
-                          }
-                          disabled={isDisabled}
-                          className={`${dashboardStyles.desktopStatusSelect} ${dashboardStyles.getStatusColor(order.orderStatus)}`}
-                          aria-label={`Change status for order ${order.displayId}`}
-                        >
-                          <option value={order.orderStatus}>
-                            {getOrderStatusLabel(order.orderStatus)}
-                          </option>
-                          {availableStatusOptions.map((status) => (
-                            <option key={status} value={status}>
-                              {status}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className={dashboardStyles.actionsCell}>
-                        <div className={dashboardStyles.actionsContainer}>
-                          <button
-                            onClick={() => setSelectedOrder(order)}
-                            className={dashboardStyles.viewButton}
-                            title="View customer details"
-                            aria-label={`View customer details for order ${order.id}`}
-                          >
-                            <Eye className={dashboardStyles.viewIcon} />
-                          </button>
-                          <button
-                            onClick={() => removeOrder(order.id)}
-                            className={dashboardStyles.deleteButton}
-                            title="Delete order"
-                            aria-label={`Delete order ${order.id}`}
-                          >
-                            <Trash2 className={dashboardStyles.deleteIcon} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+            <RefreshCw
+              className={`h-4 w-4 text-[#CDB08A] ${
+                refreshing ? "animate-spin" : ""
+              }`}
+            />
+            Refresh
+          </button>
         </div>
       </div>
-    </>
+
+      {loading ? (
+        <StatCardSkeleton count={4} />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            title="Total Orders"
+            value={metrics.total}
+            sublabel={`${metrics.cancelled} cancelled`}
+            icon={ShoppingBag}
+            tone="accent"
+          />
+          <StatCard
+            title="Active Fulfillment"
+            value={metrics.active}
+            sublabel="Placed, confirmed, packing, shipped"
+            icon={Truck}
+            tone="info"
+          />
+          <StatCard
+            title="Delivered"
+            value={metrics.delivered}
+            sublabel="Completed orders"
+            icon={CheckCircle2}
+            tone="success"
+          />
+          <StatCard
+            title="Active Order Value"
+            value={formatCurrency(metrics.totalValue)}
+            sublabel="Excluding cancelled orders"
+            icon={IndianRupee}
+            tone="accent"
+          />
+        </div>
+      )}
+
+      <OrdersTable
+        orders={orders}
+        loading={loading}
+        error={error}
+        onRetry={() => loadOrders(true)}
+        onStatusChange={handleStatusChange}
+        onSelectOrder={setSelectedOrder}
+        onDeleteOrder={setDeleteTarget}
+        pendingAction={pendingAction}
+        initialSearch={initialQuery}
+        showExtendedFilters
+        pageSize={10}
+        title="All Orders"
+        subtitle="Filter by fulfillment stage, payment mode, date window, or customer details."
+      />
+
+      <OrderDetailModal
+        order={selectedOrder}
+        onClose={() => setSelectedOrder(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        title="Cancel this order?"
+        description={`Order ${cancelTarget?.displayId || ""} will be marked as Cancelled. Cancelled orders cannot resume fulfillment.`}
+        confirmLabel="Cancel Order"
+        variant="warning"
+        loading={pendingAction === `status-${cancelTarget?.id}`}
+        onCancel={() => setCancelTarget(null)}
+        onConfirm={async () => {
+          const targetId = cancelTarget?.id;
+          setCancelTarget(null);
+          if (targetId) {
+            await handleStatusChange(targetId, "Cancelled", true);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete order record?"
+        description={`Permanently delete order ${deleteTarget?.displayId || ""} from the database? This cannot be undone.`}
+        confirmLabel="Delete Order"
+        variant="danger"
+        loading={confirmBusy}
+        onCancel={() => !confirmBusy && setDeleteTarget(null)}
+        onConfirm={confirmDeleteOrder}
+      />
+    </div>
   );
 }
